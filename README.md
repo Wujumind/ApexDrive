@@ -12,6 +12,9 @@ Every vehicle has a granular `VehicleCapabilities` profile. **If a car doesn't s
 | **Plug-in Hybrid (PHEV)** | **Both** Electric Battery Charging **and** Gas Fuel Range, Climate, Lock, Sunroof, Chargers & Gas Stations | Frunk, Sentry, Summon (unless supported) |
 | **Older Gas Car (OBD-II Bluetooth)** | Fuel %, Oil Life, Live Engine RPM, Coolant Temp, 12V Battery Voltage, MPG, Check-Engine DTC Scanner | All unsupported remote controls (Lock, Climate, GPS, Sentry, Schedule) |
 
+## Car Compatibility
+See the full **[Car Compatibility List (COMPATIBILITY.md)](./COMPATIBILITY.md)** — sorted by **Brand → Model → Year** with exact working features for 24 brands and 160+ model-years (also searchable directly inside the app under **Car Compatibility** with one-tap **Add to Garage**).
+
 ## Real Vehicle Connectivity
 1. **Built-in Demo Garage** — Swipe right out of the box between an EV Sedan, a Gas Mustang GT, a Plug-in Hybrid RAV4 Prime, and an OBD-II-only Civic to see the UI dynamically morph in real time.
 2. **ELM327 OBD-II Bluetooth** (`Obd2BluetoothClient`) — Connects via Android Bluetooth SPP to any standard \$15 ELM327 adapter on nearly any 1996+ car to read live RPM, speed, coolant temp, fuel level, 12V voltage, and Diagnostic Trouble Codes (DTCs).

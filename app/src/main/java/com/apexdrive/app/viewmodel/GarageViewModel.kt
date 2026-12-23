@@ -15,6 +15,7 @@ import com.apexdrive.app.data.update.ReleaseInfo
 import com.apexdrive.app.data.update.UpdateCheckResult
 import com.apexdrive.app.domain.model.BodyStyle
 import com.apexdrive.app.domain.model.ClimateKeeperMode
+import com.apexdrive.app.domain.model.CompatibleCar
 import com.apexdrive.app.domain.model.ConnectionType
 import com.apexdrive.app.domain.model.MenuSection
 import com.apexdrive.app.domain.model.PowertrainType
@@ -497,6 +498,20 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
                 showBanner("Smartcar error: ${err.message}")
             }
         }
+    }
+
+    fun addCompatibleCar(car: CompatibleCar) {
+        addCustomVehicle(
+            name = "${car.brand} ${car.model}",
+            year = car.year,
+            make = car.brand,
+            model = car.model,
+            bodyStyle = car.bodyStyle,
+            paintHex = car.defaultPaintHex,
+            powertrain = car.powertrain,
+            connectionType = car.connectionType,
+            capabilities = car.capabilities
+        )
     }
 
     fun addCustomVehicle(

@@ -42,7 +42,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexdrive.app.domain.model.BodyStyle
+import com.apexdrive.app.domain.model.CarCompatibilityCatalog
 import com.apexdrive.app.domain.model.ConnectionType
+import com.apexdrive.app.domain.model.MenuSection
 import com.apexdrive.app.domain.model.PowertrainType
 import com.apexdrive.app.domain.model.VehicleCapabilities
 import com.apexdrive.app.ui.components.TeslaCard
@@ -109,6 +111,37 @@ fun AddVehicleScreen(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Quick-pick from sorted Compatibility Catalog
+            TeslaCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Pick from Car Compatibility List",
+                        color = ApexColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Browse ${CarCompatibilityCatalog.allBrands.size} brands and ${CarCompatibilityCatalog.allCars.size} model-years sorted by Brand → Model → Year to auto-configure exact supported features.",
+                        color = ApexColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.openAddVehicle(false)
+                            viewModel.openSection(MenuSection.COMPATIBILITY)
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ApexColors.SurfaceElevated,
+                            contentColor = ApexColors.TextPrimary
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Browse Compatibility List", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
             // Connection Method
             TeslaCard {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

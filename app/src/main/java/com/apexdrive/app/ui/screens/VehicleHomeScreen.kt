@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.EvStation
+import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocationOn
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexdrive.app.domain.model.CapabilityResolver
+import com.apexdrive.app.domain.model.CarCompatibilityCatalog
 import com.apexdrive.app.domain.model.ConnectionType
 import com.apexdrive.app.domain.model.MenuSection
 import com.apexdrive.app.domain.model.PowertrainType
@@ -529,6 +531,10 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: Gar
         MenuSection.SPECS -> MenuMeta(
             icon = Icons.Rounded.Info,
             subtitle = "${caps.supportedFeatureCount} active capabilities · Customize features"
+        )
+        MenuSection.COMPATIBILITY -> MenuMeta(
+            icon = Icons.Rounded.FormatListBulleted,
+            subtitle = "${CarCompatibilityCatalog.allBrands.size} brands · ${CarCompatibilityCatalog.allCars.size} models (Brand → Model → Year)"
         )
         MenuSection.SOFTWARE -> MenuMeta(
             icon = Icons.Rounded.SystemUpdate,

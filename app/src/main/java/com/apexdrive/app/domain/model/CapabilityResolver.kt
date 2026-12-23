@@ -23,6 +23,7 @@ enum class MenuSection(val title: String) {
     DIAGNOSTICS("Diagnostics & OBD-II"),
     SCHEDULE("Schedule"),
     SPECS("Specs & Capabilities"),
+    COMPATIBILITY("Car Compatibility"),
     SOFTWARE("Software")
 }
 
@@ -86,6 +87,7 @@ object CapabilityResolver {
         if (capabilities.hasAnyDiagnostics) sections += MenuSection.DIAGNOSTICS
         if (capabilities.hasAnyScheduleFeatures) sections += MenuSection.SCHEDULE
         sections += MenuSection.SPECS
+        sections += MenuSection.COMPATIBILITY
         sections += MenuSection.SOFTWARE
         return sections
     }

@@ -81,6 +81,14 @@ fun SectionDetailScreen(
     onRequestBluetoothScan: () -> Unit,
     onBack: () -> Unit
 ) {
+    if (section == MenuSection.COMPATIBILITY) {
+        CompatibilityScreen(
+            onAddCarToGarage = viewModel::addCompatibleCar,
+            onBack = onBack
+        )
+        return
+    }
+
     val vehicle = uiState.activeVehicle ?: return
 
     Column(
@@ -135,6 +143,7 @@ fun SectionDetailScreen(
                 MenuSection.DIAGNOSTICS -> DiagnosticsDetail(vehicle, uiState, viewModel, onRequestBluetoothScan)
                 MenuSection.SCHEDULE -> ScheduleDetail(vehicle, viewModel)
                 MenuSection.SPECS -> SpecsAndCapabilitiesDetail(vehicle, viewModel)
+                MenuSection.COMPATIBILITY -> Unit
                 MenuSection.SOFTWARE -> SoftwareUpdateDetail(uiState, viewModel)
             }
             Spacer(modifier = Modifier.height(28.dp))
