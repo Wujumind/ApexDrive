@@ -18,16 +18,16 @@ Every vehicle has a granular `VehicleCapabilities` profile. **If a car doesn't s
 3. **Smartcar Cloud API** (`SmartcarApiClient`) — Connects to 35+ automakers via Smartcar API v2.0 and **auto-detects capabilities** directly from the car's granted Smartcar permissions.
 4. **Custom Capability Matrix** — Add your own car and toggle individual hardware features on or off inside **Specs & Capabilities**.
 
-## Building & Installing on Android
-### Option 1: Download APK from GitHub Actions
-Every push to `main` automatically builds `ApexDrive-debug-apk` under the **Actions** tab — download and sideload `app-debug.apk` onto any Android device.
+## Building, Installing & Pushing OTA Updates
 
-### Option 2: Build Locally
-```bash
-./gradlew assembleDebug
-```
-The installable APK is generated at:
-`app/build/outputs/apk/debug/app-debug.apk`
+### How In-App Over-the-Air (OTA) Updates Work
+ApexDrive includes a Tesla-style **Software Updates** system backed by **GitHub Releases**:
+1. Every push to `main` (or any `v*` tag, or manual workflow dispatch) runs `.github/workflows/android-build.yml`, bumps the version automatically, builds a consistently signed `ApexDrive.apk`, and publishes it as the latest GitHub Release.
+2. When ApexDrive opens on any Android device, it checks `https://api.github.com/repos/Wujumind/ApexDrive/releases/latest`.
+3. If a newer version is available, a **Software Update Available** banner appears on the home screen (and under **Software**). Tapping **Download & Install** downloads the APK with a live progress bar and installs the update in place.
+
+### First-Time Install on Android
+Download the latest `ApexDrive.apk` from the **Releases** page on GitHub (or build locally with `./gradlew assembleRelease`) and install it on any Android phone, tablet, or Android head unit. After the first install, all future updates happen directly inside the app!
 
 ## Tech Stack
 - **Language:** Kotlin 2.2

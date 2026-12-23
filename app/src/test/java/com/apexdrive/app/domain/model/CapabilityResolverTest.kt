@@ -55,7 +55,7 @@ class CapabilityResolverTest {
         val sections = CapabilityResolver.resolveMenuSections(obdCaps)
 
         assertEquals(
-            listOf(MenuSection.FUEL, MenuSection.DIAGNOSTICS, MenuSection.SPECS),
+            listOf(MenuSection.FUEL, MenuSection.DIAGNOSTICS, MenuSection.SPECS, MenuSection.SOFTWARE),
             sections
         )
     }

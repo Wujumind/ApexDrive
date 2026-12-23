@@ -11,15 +11,31 @@ android {
         applicationId = "com.apexdrive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        val propCode = project.findProperty("appVersionCode")?.toString()?.toIntOrNull() ?: 2
+        val propName = project.findProperty("appVersionName")?.toString() ?: "1.0.1"
+        versionCode = propCode
+        versionName = propName
 
+        buildConfigField("String", "GITHUB_REPO", "\"Wujumind/ApexDrive\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("ota") {
+            storeFile = file("apexdrive-ota.keystore")
+            storePassword = System.getenv("APEXDRIVE_STORE_PASSWORD") ?: "apexdrive_ota_2026"
+            keyAlias = System.getenv("APEXDRIVE_KEY_ALIAS") ?: "apexdrive"
+            keyPassword = System.getenv("APEXDRIVE_KEY_PASSWORD") ?: "apexdrive_ota_2026"
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("ota")
+        }
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("ota")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

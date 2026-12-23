@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -122,8 +123,16 @@ fun VehicleHomeScreen(
                         .weight(0.52f)
                         .fillMaxHeight()
                 ) {
+                    if (uiState.updateState.availableRelease != null) {
+                        item(key = "ota_banner_wide") {
+                            SoftwareUpdateBanner(
+                                versionTag = uiState.updateState.availableRelease.tagName,
+                                onClick = { viewModel.openSection(MenuSection.SOFTWARE) }
+                            )
+                        }
+                    }
                     items(menuSections, key = { it.name }) { section ->
-                        val meta = resolveMenuMeta(vehicle, section)
+                        val meta = resolveMenuMeta(vehicle, section, uiState)
                         TeslaMenuRow(
                             icon = meta.icon,
                             title = section.title,
@@ -198,11 +207,17 @@ fun VehicleHomeScreen(
                     } else if (vehicle.capabilities.hasObdDiagnostics) {
                         ObdQuickTelemetryStrip(vehicle = vehicle)
                     }
+                    if (uiState.updateState.availableRelease != null) {
+                        SoftwareUpdateBanner(
+                            versionTag = uiState.updateState.availableRelease.tagName,
+                            onClick = { viewModel.openSection(MenuSection.SOFTWARE) }
+                        )
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
                 items(menuSections, key = { it.name }) { section ->
-                    val meta = resolveMenuMeta(vehicle, section)
+                    val meta = resolveMenuMeta(vehicle, section, uiState)
                     TeslaMenuRow(
                         icon = meta.icon,
                         title = section.title,
@@ -392,13 +407,54 @@ private fun AdaptiveFooterBadge(vehicle: Vehicle) {
     }
 }
 
+@Composable
+private fun SoftwareUpdateBanner(versionTag: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(ApexColors.AccentBlue.copy(alpha = 0.14f))
+            .border(0.9.dp, ApexColors.AccentBlue.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.SystemUpdate,
+            contentDescription = "Software Update",
+            tint = ApexColors.AccentBlue,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "Software Update Available",
+                color = ApexColors.TextPrimary,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "$versionTag ready to download & install",
+                color = ApexColors.TextSecondary,
+                fontSize = 12.sp
+            )
+        }
+        Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = ApexColors.AccentBlue
+        )
+    }
+}
+
 private data class MenuMeta(
     val icon: ImageVector,
     val subtitle: String,
     val accentDot: Color? = null
 )
 
-private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection): MenuMeta {
+private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: GarageUiState): MenuMeta {
     val st = vehicle.state
     val caps = vehicle.capabilities
     return when (section) {
@@ -473,6 +529,11 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection): MenuMeta {
         MenuSection.SPECS -> MenuMeta(
             icon = Icons.Rounded.Info,
             subtitle = "${caps.supportedFeatureCount} active capabilities · Customize features"
+        )
+        MenuSection.SOFTWARE -> MenuMeta(
+            icon = Icons.Rounded.SystemUpdate,
+            subtitle = uiState.updateState.statusText,
+            accentDot = if (uiState.updateState.availableRelease != null) ApexColors.AccentBlue else null
         )
     }
 }

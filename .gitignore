@@ -29,9 +29,10 @@ local.properties
 *.ipr
 *.iws
 
-# Keystore files
+# Private release keystores (keep app/apexdrive-ota.keystore so local + GitHub OTA builds share a signature)
 *.jks
 *.keystore
+!app/apexdrive-ota.keystore
 
 # OS files
 .DS_Store

@@ -3,11 +3,16 @@ package com.apexdrive.app.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.apexdrive.app.BuildConfig
 import com.apexdrive.app.data.obd.Obd2BluetoothClient
 import com.apexdrive.app.data.obd.PairedObdDevice
 import com.apexdrive.app.data.repository.DemoGarageFactory
 import com.apexdrive.app.data.repository.GarageStorage
 import com.apexdrive.app.data.smartcar.SmartcarApiClient
+import com.apexdrive.app.data.update.AppUpdater
+import com.apexdrive.app.data.update.InstallLaunchResult
+import com.apexdrive.app.data.update.ReleaseInfo
+import com.apexdrive.app.data.update.UpdateCheckResult
 import com.apexdrive.app.domain.model.BodyStyle
 import com.apexdrive.app.domain.model.ClimateKeeperMode
 import com.apexdrive.app.domain.model.ConnectionType
@@ -23,9 +28,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlin.random.Random
+
+data class SoftwareUpdateUiState(
+    val installedVersion: String = BuildConfig.VERSION_NAME,
+    val githubRepo: String = BuildConfig.GITHUB_REPO,
+    val isChecking: Boolean = false,
+    val availableRelease: ReleaseInfo? = null,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedApk: File? = null,
+    val statusText: String = "v${BuildConfig.VERSION_NAME} · Up to date"
+)
 
 data class GarageUiState(
     val vehicles: List<Vehicle> = emptyList(),
@@ -35,7 +52,8 @@ data class GarageUiState(
     val bannerMessage: String? = null,
     val isHeadlightsFlashing: Boolean = false,
     val pairedObdDevices: List<PairedObdDevice> = emptyList(),
-    val isConnectingExternal: Boolean = false
+    val isConnectingExternal: Boolean = false,
+    val updateState: SoftwareUpdateUiState = SoftwareUpdateUiState()
 ) {
     val activeVehicle: Vehicle?
         get() = vehicles.getOrNull(selectedIndex)
@@ -46,12 +64,14 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     private val storage = GarageStorage(application)
     private val obdClient = Obd2BluetoothClient(application)
     private val smartcarClient = SmartcarApiClient()
+    private val appUpdater = AppUpdater(application)
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<GarageUiState> = _uiState.asStateFlow()
 
     init {
         startLiveTelemetryLoop()
+        checkForAppUpdates(silent = true)
     }
 
     private fun loadInitialState(): GarageUiState {
@@ -558,6 +578,134 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(vehicles = defaults, selectedIndex = 0, activeSection = null)
         }
         showBanner("Demo garage restored")
+    }
+
+    fun checkForAppUpdates(silent: Boolean = false) {
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isChecking = true,
+                        statusText = "Checking GitHub Releases…"
+                    )
+                )
+            }
+            val result = appUpdater.checkForUpdate(
+                repoSlug = BuildConfig.GITHUB_REPO,
+                currentVersion = BuildConfig.VERSION_NAME
+            )
+            result.onSuccess { check ->
+                when (check) {
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableRelease = check.release,
+                                    downloadedApk = null,
+                                    statusText = "Update available · ${check.release.tagName}"
+                                )
+                            )
+                        }
+                        if (!silent) showBanner("Software update ${check.release.tagName} is ready")
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        _uiState.update {
+                            it.copy(
+                                updateState = it.updateState.copy(
+                                    isChecking = false,
+                                    availableRelease = null,
+                                    statusText = "v${BuildConfig.VERSION_NAME} · Up to date"
+                                )
+                            )
+                        }
+                        if (!silent) showBanner("ApexDrive v${BuildConfig.VERSION_NAME} is up to date")
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isChecking = false,
+                            statusText = "v${BuildConfig.VERSION_NAME} · Tap to check"
+                        )
+                    )
+                }
+                if (!silent) showBanner("Update check failed: ${err.message}")
+            }
+        }
+    }
+
+    fun downloadAndInstallUpdate() {
+        val current = _uiState.value.updateState
+        val release = current.availableRelease ?: return
+
+        // If already downloaded, launch Android installer immediately
+        val cached = current.downloadedApk
+        if (cached != null && cached.exists()) {
+            launchInstaller(cached)
+            return
+        }
+        if (current.isDownloading) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    updateState = it.updateState.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        statusText = "Downloading ${release.tagName}…"
+                    )
+                )
+            }
+            val downloadRes = appUpdater.downloadApk(release) { progress ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            downloadProgress = progress,
+                            statusText = "Downloading ${(progress * 100).roundToInt()}%"
+                        )
+                    )
+                }
+            }
+            downloadRes.onSuccess { apkFile ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            downloadProgress = 1f,
+                            downloadedApk = apkFile,
+                            statusText = "Ready to install ${release.tagName}"
+                        )
+                    )
+                }
+                launchInstaller(apkFile)
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        updateState = it.updateState.copy(
+                            isDownloading = false,
+                            statusText = "Download failed · Retry"
+                        )
+                    )
+                }
+                showBanner("Download failed: ${err.message}")
+            }
+        }
+    }
+
+    private fun launchInstaller(apkFile: File) {
+        when (appUpdater.installApk(apkFile)) {
+            InstallLaunchResult.LAUNCHED_INSTALLER -> {
+                showBanner("Opening Android installer…")
+            }
+            InstallLaunchResult.OPENED_PERMISSION_SETTINGS -> {
+                showBanner("Allow installs from ApexDrive, then tap Install Update again")
+            }
+            InstallLaunchResult.FAILED -> {
+                showBanner("Could not start package installer")
+            }
+        }
     }
 
     override fun onCleared() {

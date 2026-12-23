@@ -1,19 +1,34 @@
-name: Build Android APK
+name: Build & Publish OTA Update
 
 on:
   push:
     branches: [ "main", "master" ]
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Optional version (e.g. 1.1.0). Leave blank to auto-increment."
+        required: false
+        default: ""
+      release_notes:
+        description: "Optional release notes shown inside the Android app."
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  build_and_release:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -24,14 +39,62 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Build Debug APK
-        run: ./gradlew assembleDebug
+      - name: Resolve OTA version
+        id: ver
+        shell: bash
+        run: |
+          RUN_NUM="${{ github.run_number }}"
+          VERSION_CODE=$((100 + RUN_NUM))
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            VERSION_NAME="${TAG_NAME#v}"
+          elif [[ -n "${{ github.event.inputs.version_name }}" ]]; then
+            VERSION_NAME="${{ github.event.inputs.version_name }}"
+            VERSION_NAME="${VERSION_NAME#v}"
+            TAG_NAME="v${VERSION_NAME}"
+          else
+            VERSION_NAME="1.0.${RUN_NUM}"
+            TAG_NAME="v${VERSION_NAME}"
+          fi
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest
 
-      - name: Upload ApexDrive APK
+      - name: Build Signed OTA APK
+        run: |
+          ./gradlew assembleRelease \
+            -PappVersionCode=${{ steps.ver.outputs.version_code }} \
+            -PappVersionName=${{ steps.ver.outputs.version_name }}
+          cp app/build/outputs/apk/release/app-release.apk ApexDrive.apk
+
+      - name: Upload APK Workflow Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ApexDrive-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: ApexDrive-${{ steps.ver.outputs.tag_name }}
+          path: ApexDrive.apk
+
+      - name: Publish GitHub Release for In-App OTA Updates
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.ver.outputs.tag_name }}"
+          CUSTOM_NOTES="${{ github.event.inputs.release_notes }}"
+          if [[ -n "$CUSTOM_NOTES" ]]; then
+            NOTES="$CUSTOM_NOTES"
+          else
+            COMMIT_MSG="$(git log -1 --pretty=%B)"
+            NOTES="Automatic OTA update built from main.\n\n### What's New\n${COMMIT_MSG}"
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ApexDrive.apk --clobber
+          else
+            gh release create "$TAG" ApexDrive.apk \
+              --title "ApexDrive ${TAG}" \
+              --notes "$(printf '%b' "$NOTES")" \
+              --latest
+          fi

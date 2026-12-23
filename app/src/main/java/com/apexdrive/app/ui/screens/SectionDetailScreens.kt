@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
@@ -134,6 +135,7 @@ fun SectionDetailScreen(
                 MenuSection.DIAGNOSTICS -> DiagnosticsDetail(vehicle, uiState, viewModel, onRequestBluetoothScan)
                 MenuSection.SCHEDULE -> ScheduleDetail(vehicle, viewModel)
                 MenuSection.SPECS -> SpecsAndCapabilitiesDetail(vehicle, viewModel)
+                MenuSection.SOFTWARE -> SoftwareUpdateDetail(uiState, viewModel)
             }
             Spacer(modifier = Modifier.height(28.dp))
         }
@@ -1090,6 +1092,148 @@ private fun SpecsAndCapabilitiesDetail(vehicle: Vehicle, viewModel: GarageViewMo
             Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = ApexColors.AccentRed)
             Spacer(modifier = Modifier.width(6.dp))
             Text("Remove Car", color = ApexColors.AccentRed, fontSize = 12.sp)
+        }
+    }
+}
+
+@Composable
+private fun SoftwareUpdateDetail(uiState: GarageUiState, viewModel: GarageViewModel) {
+    val upd = uiState.updateState
+    val release = upd.availableRelease
+
+    TeslaCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "ApexDrive v${upd.installedVersion}",
+                        color = ApexColors.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "OTA Channel · github.com/${upd.githubRepo}",
+                        color = ApexColors.TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.SystemUpdate,
+                    contentDescription = null,
+                    tint = if (release != null) ApexColors.AccentBlue else ApexColors.AccentEmerald,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Text(
+                text = upd.statusText,
+                color = if (release != null) ApexColors.AccentBlue else ApexColors.AccentEmerald,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+
+            OutlinedButton(
+                onClick = { viewModel.checkForAppUpdates(silent = false) },
+                enabled = !upd.isChecking && !upd.isDownloading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (upd.isChecking) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Checking for Updates…", color = ApexColors.TextPrimary)
+                } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp), tint = ApexColors.TextPrimary)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Check for Software Updates", color = ApexColors.TextPrimary)
+                }
+            }
+        }
+    }
+
+    if (release != null) {
+        TeslaCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "UPDATE AVAILABLE · ${release.tagName}",
+                    color = ApexColors.AccentBlue,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                Text(
+                    text = release.title,
+                    color = ApexColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (release.apkSizeBytes > 0) {
+                    val sizeMb = release.apkSizeBytes / (1024.0 * 1024.0)
+                    Text(
+                        text = String.format("Package Size: %.1f MB · Released %s", sizeMb, release.publishedAt),
+                        color = ApexColors.TextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                HorizontalDivider(color = ApexColors.Hairline, thickness = 0.7.dp)
+                Text(
+                    text = "Release Notes",
+                    color = ApexColors.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = release.releaseNotes,
+                    color = ApexColors.TextPrimary,
+                    fontSize = 13.sp
+                )
+
+                if (upd.isDownloading) {
+                    LinearProgressIndicator(
+                        progress = { upd.downloadProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = ApexColors.AccentBlue,
+                        trackColor = ApexColors.SurfaceHighlight
+                    )
+                }
+
+                Button(
+                    onClick = viewModel::downloadAndInstallUpdate,
+                    enabled = !upd.isDownloading,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ApexColors.AccentBlue,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    val btnLabel = when {
+                        upd.isDownloading -> "Downloading ${(upd.downloadProgress * 100).roundToInt()}%…"
+                        upd.downloadedApk != null -> "Install Update (${release.tagName})"
+                        else -> "Download & Install (${release.tagName})"
+                    }
+                    Text(btnLabel, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    } else {
+        TeslaCard {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Automatic Over-the-Air Updates", color = ApexColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = "Whenever a new build is pushed to GitHub, ApexDrive checks automatically on launch so you can download and install updates in-place with one tap.",
+                    color = ApexColors.TextSecondary,
+                    fontSize = 13.sp
+                )
+            }
         }
     }
 }
