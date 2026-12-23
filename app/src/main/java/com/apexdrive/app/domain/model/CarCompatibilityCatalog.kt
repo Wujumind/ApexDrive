@@ -13,7 +13,8 @@ data class CompatibleCar(
     val connectionType: ConnectionType,
     val connectionSummary: String,
     val defaultPaintHex: Long,
-    val capabilities: VehicleCapabilities
+    val capabilities: VehicleCapabilities,
+    val openpilotSupported: Boolean = false
 ) {
     val id: String
         get() = "${brand}_${model}_$year".lowercase().replace(" ", "_")
@@ -58,6 +59,7 @@ data class CompatibleCar(
         )
         if (c.hasTirePressure) add("Tire Pressure (TPMS)")
         if (c.hasObdDiagnostics) add("OBD-II Live RPM & DTCs")
+        if (openpilotSupported) add("openpilot Ready (comma 3X)")
     }
 
     /**
@@ -183,6 +185,30 @@ object CarCompatibilityCatalog {
 
     private fun obdOnlyGas() = VehicleCapabilities.obdOnlyGas()
 
+    private fun isOpenpilotSupported(brand: String, model: String, year: Int): Boolean {
+        val m = model.lowercase()
+        return when (brand) {
+            "Audi" -> (m == "a4" || m == "q5") && year >= 2018
+            "Chevrolet" -> (m == "bolt euv" || m == "silverado 1500") && year >= 2020
+            "Ford" -> (m == "bronco" || m == "f-150" || m == "f-150 lightning" || m == "mustang mach-e") && year >= 2021
+            "GMC" -> m == "sierra 1500" && year >= 2020
+            "Honda" -> (m == "accord" || m == "civic" || m == "cr-v") && year >= 2017
+            "Hyundai" -> (m == "elantra" || m == "ioniq 5" || m == "tucson") && year >= 2018
+            "Jeep" -> m == "grand cherokee 4xe" && year >= 2022
+            "Kia" -> (m == "ev6" || m == "ev9" || m == "telluride") && year >= 2020
+            "Lexus" -> (m == "nx 450h+" || m == "rx 350") && year >= 2018
+            "Mazda" -> m == "cx-5" && year >= 2017
+            "Nissan" -> (m == "altima" || m == "leaf") && year >= 2018
+            "Ram" -> m == "1500" && year >= 2019
+            "Rivian" -> (m == "r1s" || m == "r1t") && year >= 2022
+            "Subaru" -> (m == "crosstrek" || m == "outback" || m == "solterra") && year >= 2018
+            "Tesla" -> (m == "model 3" || m == "model y") && year >= 2019
+            "Toyota" -> (m == "camry" || m == "corolla" || m == "prius prime" || m == "rav4" || m == "rav4 prime" || m == "tacoma") && year >= 2017
+            "Volkswagen" -> (m == "golf gti" || m == "id.4" || m == "tiguan") && year >= 2018
+            else -> false
+        }
+    }
+
     private fun addModelYears(
         list: MutableList<CompatibleCar>,
         brand: String,
@@ -204,7 +230,8 @@ object CarCompatibilityCatalog {
                 connectionType = conn,
                 connectionSummary = summary,
                 defaultPaintHex = paintHex,
-                capabilities = caps
+                capabilities = caps,
+                openpilotSupported = isOpenpilotSupported(brand, model, y)
             )
         }
     }

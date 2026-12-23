@@ -19,6 +19,7 @@ enum class MenuSection(val title: String) {
     FUEL("Fuel & Range"),
     LOCATION("Location"),
     SECURITY("Security & Drivers"),
+    OPENPILOT("openpilot"),
     SUMMON("Summon"),
     DIAGNOSTICS("Diagnostics & OBD-II"),
     SCHEDULE("Schedule"),
@@ -83,6 +84,7 @@ object CapabilityResolver {
         if (capabilities.hasFuelTank) sections += MenuSection.FUEL
         if (capabilities.hasGpsLocation) sections += MenuSection.LOCATION
         if (capabilities.hasAnySecurityFeatures) sections += MenuSection.SECURITY
+        if (capabilities.hasOpenpilotDevice) sections += MenuSection.OPENPILOT
         if (capabilities.hasSummon) sections += MenuSection.SUMMON
         if (capabilities.hasAnyDiagnostics) sections += MenuSection.DIAGNOSTICS
         if (capabilities.hasAnyScheduleFeatures) sections += MenuSection.SCHEDULE

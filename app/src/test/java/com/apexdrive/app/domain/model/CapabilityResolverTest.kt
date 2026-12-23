@@ -79,4 +79,13 @@ class CapabilityResolverTest {
         assertFalse(caps.hasFrunk)
         assertFalse(caps.hasSentryMode)
     }
+
+    @Test
+    fun `openpilot menu is hidden unless an openpilot device is detected`() {
+        val withoutDevice = VehicleCapabilities.modernGas().copy(hasOpenpilotDevice = false)
+        assertFalse(MenuSection.OPENPILOT in CapabilityResolver.resolveMenuSections(withoutDevice))
+
+        val withDevice = withoutDevice.copy(hasOpenpilotDevice = true)
+        assertTrue(MenuSection.OPENPILOT in CapabilityResolver.resolveMenuSections(withDevice))
+    }
 }

@@ -50,10 +50,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -90,6 +96,16 @@ fun SectionDetailScreen(
     }
 
     val vehicle = uiState.activeVehicle ?: return
+
+    if (section == MenuSection.OPENPILOT) {
+        OpenpilotScreen(
+            vehicle = vehicle,
+            isSyncing = uiState.isConnectingExternal,
+            viewModel = viewModel,
+            onBack = onBack
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -139,10 +155,11 @@ fun SectionDetailScreen(
                 MenuSection.FUEL -> FuelDetail(vehicle)
                 MenuSection.LOCATION -> LocationDetail(vehicle)
                 MenuSection.SECURITY -> SecurityDetail(vehicle, viewModel)
+                MenuSection.OPENPILOT -> Unit
                 MenuSection.SUMMON -> SummonDetail(viewModel)
                 MenuSection.DIAGNOSTICS -> DiagnosticsDetail(vehicle, uiState, viewModel, onRequestBluetoothScan)
                 MenuSection.SCHEDULE -> ScheduleDetail(vehicle, viewModel)
-                MenuSection.SPECS -> SpecsAndCapabilitiesDetail(vehicle, viewModel)
+                MenuSection.SPECS -> SpecsAndCapabilitiesDetail(vehicle, uiState, viewModel)
                 MenuSection.COMPATIBILITY -> Unit
                 MenuSection.SOFTWARE -> SoftwareUpdateDetail(uiState, viewModel)
             }
@@ -1017,8 +1034,23 @@ private fun ScheduleDetail(vehicle: Vehicle, viewModel: GarageViewModel) {
 }
 
 @Composable
-private fun SpecsAndCapabilitiesDetail(vehicle: Vehicle, viewModel: GarageViewModel) {
+private fun SpecsAndCapabilitiesDetail(
+    vehicle: Vehicle,
+    uiState: GarageUiState,
+    viewModel: GarageViewModel
+) {
     val caps = vehicle.capabilities
+    val opDevice = vehicle.state.openpilotDevice
+    var customHost by remember { mutableStateOf("") }
+    var commaJwt by remember { mutableStateOf("") }
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = ApexColors.AccentBlue,
+        unfocusedBorderColor = ApexColors.Hairline,
+        focusedTextColor = ApexColors.TextPrimary,
+        unfocusedTextColor = ApexColors.TextPrimary,
+        focusedLabelColor = ApexColors.AccentBlue,
+        unfocusedLabelColor = ApexColors.TextSecondary
+    )
 
     TeslaCard {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1027,6 +1059,89 @@ private fun SpecsAndCapabilitiesDetail(vehicle: Vehicle, viewModel: GarageViewMo
             Text("Powertrain: ${vehicle.powertrain.displayName}", color = ApexColors.TextSecondary, fontSize = 13.sp)
             Text("Connection: ${vehicle.connectionType.displayName}", color = ApexColors.TextSecondary, fontSize = 13.sp)
             Text("VIN: ${vehicle.vin}", color = ApexColors.TextMuted, fontSize = 12.sp)
+        }
+    }
+
+    // comma.ai openpilot Hardware Detection Card
+    Text(
+        text = "OPENPILOT HARDWARE DETECTION (COMMA 3X / 3 / TWO)",
+        color = ApexColors.TextMuted,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.7.sp
+    )
+    TeslaCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (opDevice.detected) {
+                Text(
+                    text = "Detected: ${opDevice.deviceModel} (${opDevice.connectionMode.label})",
+                    color = ApexColors.AccentEmerald,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { viewModel.openSection(MenuSection.OPENPILOT) },
+                        colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Open openpilot Settings", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::disconnectOpenpilotDevice,
+                        modifier = Modifier.weight(0.6f)
+                    ) {
+                        Text("Unpair", color = ApexColors.AccentRed, fontSize = 12.sp)
+                    }
+                }
+            } else {
+                Text(
+                    text = "No openpilot device detected — the openpilot menu stays hidden until a comma 3X / comma 3 is found.",
+                    color = ApexColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedTextField(
+                    value = customHost,
+                    onValueChange = { customHost = it },
+                    label = { Text("Optional Device IP (blank = auto-scan hotspot/LAN)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = { viewModel.scanForLocalOpenpilot(customHost.ifBlank { null }, silent = false) },
+                    enabled = !uiState.isConnectingExternal,
+                    colors = ButtonDefaults.buttonColors(containerColor = ApexColors.SurfaceElevated, contentColor = ApexColors.TextPrimary),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (uiState.isConnectingExternal) "Scanning…" else "Scan Wi-Fi / Hotspot for openpilot")
+                }
+                HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                OutlinedTextField(
+                    value = commaJwt,
+                    onValueChange = { commaJwt = it },
+                    label = { Text("comma.ai JWT (from jwt.comma.ai for Cloud Athena)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Button(
+                        onClick = { viewModel.connectOpenpilotViaCloud(commaJwt) },
+                        enabled = !uiState.isConnectingExternal && commaJwt.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Link comma Cloud", fontSize = 12.sp)
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::simulateOpenpilotDevice,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Demo comma 3X", color = ApexColors.TextPrimary, fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 

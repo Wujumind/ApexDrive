@@ -363,6 +363,21 @@ private fun CompatibleCarCard(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                    if (car.openpilotSupported) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(ApexColors.AccentEmerald.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "openpilot",
+                                color = ApexColors.AccentEmerald,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(

@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.apexdrive.app.BuildConfig
 import com.apexdrive.app.data.obd.Obd2BluetoothClient
 import com.apexdrive.app.data.obd.PairedObdDevice
+import com.apexdrive.app.data.openpilot.OpenpilotClient
 import com.apexdrive.app.data.repository.DemoGarageFactory
 import com.apexdrive.app.data.repository.GarageStorage
 import com.apexdrive.app.data.smartcar.SmartcarApiClient
@@ -18,6 +19,10 @@ import com.apexdrive.app.domain.model.ClimateKeeperMode
 import com.apexdrive.app.domain.model.CompatibleCar
 import com.apexdrive.app.domain.model.ConnectionType
 import com.apexdrive.app.domain.model.MenuSection
+import com.apexdrive.app.domain.model.OpenpilotConnectionMode
+import com.apexdrive.app.domain.model.OpenpilotDeviceInfo
+import com.apexdrive.app.domain.model.OpenpilotParamKeys
+import com.apexdrive.app.domain.model.OpenpilotPersonality
 import com.apexdrive.app.domain.model.PowertrainType
 import com.apexdrive.app.domain.model.QuickAction
 import com.apexdrive.app.domain.model.Vehicle
@@ -65,6 +70,7 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     private val storage = GarageStorage(application)
     private val obdClient = Obd2BluetoothClient(application)
     private val smartcarClient = SmartcarApiClient()
+    private val openpilotClient = OpenpilotClient()
     private val appUpdater = AppUpdater(application)
 
     private val _uiState = MutableStateFlow(loadInitialState())
@@ -73,6 +79,7 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     init {
         startLiveTelemetryLoop()
         checkForAppUpdates(silent = true)
+        scanForLocalOpenpilot(silent = true)
     }
 
     private fun loadInitialState(): GarageUiState {
@@ -593,6 +600,179 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(vehicles = defaults, selectedIndex = 0, activeSection = null)
         }
         showBanner("Demo garage restored")
+    }
+
+    // comma.ai openpilot auto-detection & real Params sync
+    fun scanForLocalOpenpilot(customHost: String? = null, silent: Boolean = false) {
+        viewModelScope.launch {
+            if (!silent) _uiState.update { it.copy(isConnectingExternal = true) }
+            val detected = openpilotClient.detectLocalDevice(customHost)
+            if (!silent) _uiState.update { it.copy(isConnectingExternal = false) }
+
+            if (detected != null) {
+                attachOpenpilotDevice(detected)
+                showBanner("openpilot detected: ${detected.deviceModel}")
+            } else if (!silent) {
+                showBanner("No openpilot device found on local Wi-Fi / hotspot")
+            }
+        }
+    }
+
+    fun connectOpenpilotViaCloud(jwtToken: String) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isConnectingExternal = true) }
+            val res = openpilotClient.detectViaCommaCloud(jwtToken)
+            _uiState.update { it.copy(isConnectingExternal = false) }
+            res.onSuccess { device ->
+                attachOpenpilotDevice(device)
+                showBanner("Connected ${device.deviceModel} via comma.ai Cloud")
+            }.onFailure { err ->
+                showBanner("comma.ai error: ${err.message}")
+            }
+        }
+    }
+
+    fun simulateOpenpilotDevice() {
+        val active = _uiState.value.activeVehicle ?: return
+        val fingerprint = "${active.make.uppercase()}_${active.model.uppercase().replace(" ", "_")}_${active.year}"
+        val demoDevice = OpenpilotDeviceInfo(
+            detected = true,
+            connectionMode = OpenpilotConnectionMode.SIMULATED,
+            dongleId = "c3x8f4a29b10e7d4",
+            deviceModel = "comma 3X",
+            alias = "${active.name} comma 3X",
+            openpilotVersion = "0.9.8",
+            gitBranch = "release3",
+            isOnline = true,
+            carFingerprint = fingerprint
+        )
+        attachOpenpilotDevice(demoDevice)
+        showBanner("Detected comma 3X — openpilot settings unlocked")
+    }
+
+    private fun attachOpenpilotDevice(device: OpenpilotDeviceInfo) {
+        updateActiveVehicle { v ->
+            v.copy(
+                capabilities = v.capabilities.copy(hasOpenpilotDevice = true),
+                state = v.state.copy(openpilotDevice = device)
+            )
+        }
+    }
+
+    fun disconnectOpenpilotDevice() {
+        updateActiveVehicle { v ->
+            v.copy(
+                capabilities = v.capabilities.copy(hasOpenpilotDevice = false),
+                state = v.state.copy(openpilotDevice = OpenpilotDeviceInfo())
+            )
+        }
+        _uiState.update { it.copy(activeSection = null) }
+        showBanner("openpilot device unpaired — menu hidden")
+    }
+
+    fun syncOpenpilotParams() {
+        val vehicle = _uiState.value.activeVehicle ?: return
+        val device = vehicle.state.openpilotDevice
+        if (!device.detected) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isConnectingExternal = true) }
+            when (device.connectionMode) {
+                OpenpilotConnectionMode.COMMA_ATHENA -> {
+                    val res = openpilotClient.fetchAthenaParams(device.dongleId, device.commaJwtToken)
+                    res.onSuccess { map ->
+                        if (map.isNotEmpty()) {
+                            updateActiveVehicle { v ->
+                                val updatedSettings = com.apexdrive.app.domain.model.OpenpilotSettings
+                                    .fromParamMap(map, v.state.openpilotDevice.settings)
+                                v.copy(
+                                    state = v.state.copy(
+                                        openpilotDevice = v.state.openpilotDevice.copy(settings = updatedSettings)
+                                    )
+                                )
+                            }
+                        }
+                        showBanner("Synced openpilot params from comma.ai Cloud")
+                    }.onFailure { err ->
+                        showBanner("Sync failed: ${err.message}")
+                    }
+                }
+                OpenpilotConnectionMode.LOCAL_WIFI -> {
+                    val refreshed = openpilotClient.detectLocalDevice(
+                        device.alias.ifBlank { null }
+                    )
+                    if (refreshed != null) {
+                        attachOpenpilotDevice(refreshed)
+                        showBanner("Synced params over local Wi-Fi")
+                    } else {
+                        showBanner("openpilot device unreachable on local Wi-Fi")
+                    }
+                }
+                OpenpilotConnectionMode.SIMULATED -> {
+                    delay(350)
+                    showBanner("openpilot params synced (Demo comma 3X)")
+                }
+                OpenpilotConnectionMode.NONE -> Unit
+            }
+            _uiState.update { it.copy(isConnectingExternal = false) }
+        }
+    }
+
+    fun updateOpenpilotToggle(paramKey: String, enabled: Boolean) {
+        val vehicle = _uiState.value.activeVehicle ?: return
+        val device = vehicle.state.openpilotDevice
+        if (!device.detected) return
+
+        updateActiveVehicle { v ->
+            val cur = v.state.openpilotDevice.settings
+            val next = when (paramKey) {
+                OpenpilotParamKeys.OPENPILOT_ENABLED -> cur.copy(openpilotEnabled = enabled)
+                OpenpilotParamKeys.EXPERIMENTAL_MODE -> cur.copy(experimentalMode = enabled)
+                OpenpilotParamKeys.DISENGAGE_ON_ACCELERATOR -> cur.copy(disengageOnAccelerator = enabled)
+                OpenpilotParamKeys.LANE_DEPARTURE_WARNING -> cur.copy(laneDepartureWarning = enabled)
+                OpenpilotParamKeys.ALWAYS_ON_DM -> cur.copy(alwaysOnDriverMonitoring = enabled)
+                OpenpilotParamKeys.RECORD_FRONT -> cur.copy(recordDriverCamera = enabled)
+                OpenpilotParamKeys.IS_METRIC -> cur.copy(isMetric = enabled)
+                OpenpilotParamKeys.ALPHA_LONGITUDINAL -> cur.copy(alphaLongitudinalEnabled = enabled)
+                OpenpilotParamKeys.SSH_ENABLED -> cur.copy(sshEnabled = enabled)
+                OpenpilotParamKeys.QUIET_DRIVE -> cur.copy(quietDrive = enabled)
+                else -> cur
+            }
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(settings = next)))
+        }
+
+        val paramValue = if (enabled) "1" else "0"
+        viewModelScope.launch {
+            val res = openpilotClient.pushParamUpdate(device, paramKey, paramValue)
+            if (res.isSuccess) {
+                showBanner("$paramKey = $paramValue")
+            } else {
+                showBanner("Saved locally; device sync failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun updateOpenpilotPersonality(personality: OpenpilotPersonality) {
+        val vehicle = _uiState.value.activeVehicle ?: return
+        val device = vehicle.state.openpilotDevice
+        if (!device.detected) return
+
+        updateActiveVehicle { v ->
+            val next = v.state.openpilotDevice.settings.copy(personality = personality)
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(settings = next)))
+        }
+        viewModelScope.launch {
+            val res = openpilotClient.pushParamUpdate(
+                device,
+                OpenpilotParamKeys.LONGITUDINAL_PERSONALITY,
+                personality.paramValue.toString()
+            )
+            if (res.isSuccess) {
+                showBanner("Driving Personality: ${personality.label}")
+            } else {
+                showBanner("Saved locally; device sync failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
     }
 
     fun checkForAppUpdates(silent: Boolean = false) {

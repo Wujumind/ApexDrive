@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
@@ -29,10 +30,10 @@ import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.EvStation
-import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -503,6 +504,19 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: Gar
             }.joinToString(" · ").ifBlank { "Security Settings" },
             accentDot = if (caps.hasSentryMode && st.isSentryActive) ApexColors.AccentRed else null
         )
+        MenuSection.OPENPILOT -> {
+            val op = st.openpilotDevice
+            val modeSummary = buildList {
+                add(if (op.settings.openpilotEnabled) "Enabled" else "Dashcam Only")
+                add(op.settings.personality.label)
+                if (op.settings.experimentalMode) add("Experimental")
+            }.joinToString(" · ")
+            MenuMeta(
+                icon = Icons.Rounded.Memory,
+                subtitle = "${op.deviceModel} · $modeSummary",
+                accentDot = if (op.settings.openpilotEnabled) ApexColors.AccentEmerald else ApexColors.AccentAmber
+            )
+        }
         MenuSection.SUMMON -> MenuMeta(
             icon = Icons.Rounded.Navigation,
             subtitle = "Move vehicle forward or reverse"
@@ -533,7 +547,7 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: Gar
             subtitle = "${caps.supportedFeatureCount} active capabilities · Customize features"
         )
         MenuSection.COMPATIBILITY -> MenuMeta(
-            icon = Icons.Rounded.FormatListBulleted,
+            icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
             subtitle = "${CarCompatibilityCatalog.allBrands.size} brands · ${CarCompatibilityCatalog.allCars.size} models (Brand → Model → Year)"
         )
         MenuSection.SOFTWARE -> MenuMeta(

@@ -71,7 +71,10 @@ data class VehicleCapabilities(
     // Telemetry & Diagnostics
     val hasGpsLocation: Boolean = false,
     val hasTirePressure: Boolean = false,
-    val hasObdDiagnostics: Boolean = false
+    val hasObdDiagnostics: Boolean = false,
+
+    // Open-Source ADAS Hardware (comma.ai openpilot) — auto-enabled ONLY when detected
+    val hasOpenpilotDevice: Boolean = false
 ) {
     val hasAnyRemoteControls: Boolean
         get() = hasRemoteLock || hasRemoteStart || hasPowerTrunk || hasFrunk ||
@@ -94,7 +97,7 @@ data class VehicleCapabilities(
             hasSunroof, hasHornAndLights, hasPhoneKey, hasRemoteClimate, hasHeatedSeats,
             hasHeatedSteeringWheel, hasDefrost, hasDogAndCampMode, hasCabinOverheatProtection,
             hasSentryMode, hasLiveCameraFeed, hasSummon, hasSpeedLimitMode, hasValetMode,
-            hasGpsLocation, hasTirePressure, hasObdDiagnostics
+            hasGpsLocation, hasTirePressure, hasObdDiagnostics, hasOpenpilotDevice
         ).count { it }
 
     companion object {
@@ -326,6 +329,9 @@ data class VehicleState(
     val scheduledDepartureTime: String = "07:45 AM",
     val scheduledPrecondition: Boolean = false,
     val scheduledOffPeakCharge: Boolean = true,
+
+    // comma.ai openpilot hardware state & live Params
+    val openpilotDevice: OpenpilotDeviceInfo = OpenpilotDeviceInfo(),
 
     val statusSubtitle: String = "Parked",
     val lastUpdatedLabel: String = "Just now"
