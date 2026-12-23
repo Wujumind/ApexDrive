@@ -1,0 +1,567 @@
+package com.apexdrive.app.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.apexdrive.app.data.obd.Obd2BluetoothClient
+import com.apexdrive.app.data.obd.PairedObdDevice
+import com.apexdrive.app.data.repository.DemoGarageFactory
+import com.apexdrive.app.data.repository.GarageStorage
+import com.apexdrive.app.data.smartcar.SmartcarApiClient
+import com.apexdrive.app.domain.model.BodyStyle
+import com.apexdrive.app.domain.model.ClimateKeeperMode
+import com.apexdrive.app.domain.model.ConnectionType
+import com.apexdrive.app.domain.model.MenuSection
+import com.apexdrive.app.domain.model.PowertrainType
+import com.apexdrive.app.domain.model.QuickAction
+import com.apexdrive.app.domain.model.Vehicle
+import com.apexdrive.app.domain.model.VehicleCapabilities
+import com.apexdrive.app.domain.model.VehicleState
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.UUID
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+data class GarageUiState(
+    val vehicles: List<Vehicle> = emptyList(),
+    val selectedIndex: Int = 0,
+    val activeSection: MenuSection? = null,
+    val showAddVehicle: Boolean = false,
+    val bannerMessage: String? = null,
+    val isHeadlightsFlashing: Boolean = false,
+    val pairedObdDevices: List<PairedObdDevice> = emptyList(),
+    val isConnectingExternal: Boolean = false
+) {
+    val activeVehicle: Vehicle?
+        get() = vehicles.getOrNull(selectedIndex)
+}
+
+class GarageViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val storage = GarageStorage(application)
+    private val obdClient = Obd2BluetoothClient(application)
+    private val smartcarClient = SmartcarApiClient()
+
+    private val _uiState = MutableStateFlow(loadInitialState())
+    val uiState: StateFlow<GarageUiState> = _uiState.asStateFlow()
+
+    init {
+        startLiveTelemetryLoop()
+    }
+
+    private fun loadInitialState(): GarageUiState {
+        val list = storage.loadVehicles()
+        val savedId = storage.loadSelectedVehicleId()
+        val idx = list.indexOfFirst { it.id == savedId }.coerceAtLeast(0)
+        return GarageUiState(vehicles = list, selectedIndex = idx)
+    }
+
+    private fun startLiveTelemetryLoop() {
+        viewModelScope.launch {
+            while (true) {
+                delay(4000)
+                _uiState.update { ui ->
+                    val updated = ui.vehicles.map { v ->
+                        var st = v.state
+                        // Simulate charging progress
+                        if (v.capabilities.hasBatteryCharging && st.isCharging && st.batteryPercent < st.chargeLimitPercent) {
+                            val nextPct = (st.batteryPercent + 1).coerceAtMost(st.chargeLimitPercent)
+                            val maxRange = if (v.powertrain == PowertrainType.PLUG_IN_HYBRID) 42 else 360
+                            st = st.copy(
+                                batteryPercent = nextPct,
+                                electricRangeMiles = (maxRange * nextPct / 100.0).roundToInt(),
+                                timeToFullMinutes = ((st.chargeLimitPercent - nextPct) * 4).coerceAtLeast(0),
+                                isCharging = nextPct < st.chargeLimitPercent,
+                                statusSubtitle = if (nextPct < st.chargeLimitPercent) "Charging · ${st.chargeRateKw} kW" else "Charging Complete"
+                            )
+                        }
+                        // Simulate cabin climate drifting toward target
+                        if (v.capabilities.hasRemoteClimate && st.isClimateOn && st.cabinTempF != st.targetTempF) {
+                            val step = if (st.cabinTempF < st.targetTempF) 1 else -1
+                            st = st.copy(cabinTempF = st.cabinTempF + step)
+                        }
+                        // Simulate OBD-II engine idling micro-variation
+                        if (v.capabilities.hasObdDiagnostics && (st.isEngineRunning || v.connectionType == ConnectionType.OBD2_BLUETOOTH)) {
+                            val idleRpm = 740 + Random.nextInt(-25, 35)
+                            st = st.copy(obdRpm = idleRpm)
+                        }
+                        v.copy(state = st)
+                    }
+                    ui.copy(vehicles = updated)
+                }
+            }
+        }
+    }
+
+    fun selectVehicle(index: Int) {
+        _uiState.update { ui ->
+            if (index !in ui.vehicles.indices) return@update ui
+            storage.saveSelectedVehicleId(ui.vehicles[index].id)
+            ui.copy(selectedIndex = index, activeSection = null)
+        }
+    }
+
+    fun nextVehicle() {
+        val size = _uiState.value.vehicles.size
+        if (size > 1) selectVehicle((_uiState.value.selectedIndex + 1) % size)
+    }
+
+    fun previousVehicle() {
+        val size = _uiState.value.vehicles.size
+        if (size > 1) selectVehicle((_uiState.value.selectedIndex - 1 + size) % size)
+    }
+
+    fun openSection(section: MenuSection?) {
+        _uiState.update { it.copy(activeSection = section) }
+    }
+
+    fun openAddVehicle(show: Boolean) {
+        _uiState.update { it.copy(showAddVehicle = show) }
+    }
+
+    fun clearBanner() {
+        _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    private fun showBanner(message: String) {
+        _uiState.update { it.copy(bannerMessage = message) }
+        viewModelScope.launch {
+            delay(2800)
+            _uiState.update { current ->
+                if (current.bannerMessage == message) current.copy(bannerMessage = null) else current
+            }
+        }
+    }
+
+    private fun updateActiveVehicle(transform: (Vehicle) -> Vehicle) {
+        _uiState.update { ui ->
+            val current = ui.activeVehicle ?: return@update ui
+            val updatedVehicle = transform(current)
+            val newList = ui.vehicles.toMutableList().apply { set(ui.selectedIndex, updatedVehicle) }
+            storage.saveVehicles(newList)
+            ui.copy(vehicles = newList)
+        }
+    }
+
+    fun handleQuickAction(action: QuickAction) {
+        when (action) {
+            QuickAction.LOCK -> toggleLock()
+            QuickAction.CLIMATE -> toggleClimate()
+            QuickAction.REMOTE_START -> toggleRemoteStart()
+            QuickAction.CHARGE_PORT -> toggleChargePort()
+            QuickAction.FRUNK -> toggleFrunk()
+            QuickAction.TRUNK -> toggleTrunk()
+            QuickAction.HONK_FLASH -> triggerHornAndFlash()
+            QuickAction.SENTRY -> toggleSentryMode()
+            QuickAction.OBD_SCAN -> openSection(MenuSection.DIAGNOSTICS)
+        }
+    }
+
+    fun toggleLock() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasRemoteLock) return
+        val newLocked = !v.state.isLocked
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(isLocked = newLocked, lastUpdatedLabel = "Just now"))
+        }
+        showBanner(if (newLocked) "Vehicle locked" else "Vehicle unlocked")
+
+        if (v.connectionType == ConnectionType.SMARTCAR_API && v.smartcarVehicleId != null && v.smartcarAccessToken != null) {
+            viewModelScope.launch {
+                val res = smartcarClient.sendLockCommand(v.smartcarVehicleId, v.smartcarAccessToken, newLocked)
+                if (res.isFailure) showBanner("Smartcar command failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun toggleRemoteStart() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasRemoteStart) return
+        val next = !v.state.isEngineRunning
+        updateActiveVehicle {
+            it.copy(
+                state = it.state.copy(
+                    isEngineRunning = next,
+                    obdRpm = if (next) 820 else 0,
+                    statusSubtitle = if (next) "Engine Running · Remote Start" else "Parked · Engine Off",
+                    lastUpdatedLabel = "Just now"
+                )
+            )
+        }
+        showBanner(if (next) "Remote engine start active (10 min timer)" else "Engine stopped")
+    }
+
+    fun toggleFrunk() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasFrunk) return
+        val next = !v.state.isFrunkOpen
+        updateActiveVehicle { it.copy(state = it.state.copy(isFrunkOpen = next)) }
+        showBanner(if (next) "Front trunk opened" else "Front trunk closed")
+    }
+
+    fun toggleTrunk() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasPowerTrunk) return
+        val next = !v.state.isTrunkOpen
+        updateActiveVehicle { it.copy(state = it.state.copy(isTrunkOpen = next)) }
+        showBanner(if (next) "Rear trunk opened" else "Rear trunk closed")
+    }
+
+    fun toggleWindowsVent() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasWindowVent) return
+        val next = !v.state.areWindowsVented
+        updateActiveVehicle { it.copy(state = it.state.copy(areWindowsVented = next)) }
+        showBanner(if (next) "Windows vented" else "Windows closed")
+    }
+
+    fun toggleSunroof() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasSunroof) return
+        val next = !v.state.isSunroofOpen
+        updateActiveVehicle { it.copy(state = it.state.copy(isSunroofOpen = next)) }
+        showBanner(if (next) "Sunroof tilted open" else "Sunroof closed")
+    }
+
+    fun toggleChargePort() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasChargePortControl) return
+        val next = !v.state.isChargePortOpen
+        updateActiveVehicle { it.copy(state = it.state.copy(isChargePortOpen = next)) }
+        showBanner(if (next) "Charge port opened" else "Charge port closed")
+    }
+
+    fun triggerHornAndFlash() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasHornAndLights) return
+        showBanner("Lights flashed & horn honked")
+        viewModelScope.launch {
+            _uiState.update { it.copy(isHeadlightsFlashing = true) }
+            delay(900)
+            _uiState.update { it.copy(isHeadlightsFlashing = false) }
+        }
+    }
+
+    // Climate controls
+    fun toggleClimate() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasRemoteClimate) return
+        val next = !v.state.isClimateOn
+        updateActiveVehicle {
+            it.copy(
+                state = it.state.copy(
+                    isClimateOn = next,
+                    isDefrostOn = if (!next) false else it.state.isDefrostOn,
+                    statusSubtitle = if (next) "Climate On · ${it.state.targetTempF}°F" else "Parked"
+                )
+            )
+        }
+        showBanner(if (next) "Climate turned on (${v.state.targetTempF}°F)" else "Climate turned off")
+    }
+
+    fun adjustTargetTemp(delta: Int) {
+        updateActiveVehicle {
+            val next = (it.state.targetTempF + delta).coerceIn(60, 82)
+            it.copy(
+                state = it.state.copy(
+                    targetTempF = next,
+                    isClimateOn = true,
+                    statusSubtitle = "Climate On · $next°F"
+                )
+            )
+        }
+    }
+
+    fun setClimateKeeper(mode: ClimateKeeperMode) {
+        updateActiveVehicle {
+            it.copy(
+                state = it.state.copy(
+                    climateKeeperMode = mode,
+                    isClimateOn = mode != ClimateKeeperMode.OFF || it.state.isClimateOn
+                )
+            )
+        }
+        showBanner("Climate Keeper: ${mode.label}")
+    }
+
+    fun cycleSeatHeat(isDriver: Boolean) {
+        updateActiveVehicle {
+            val cur = if (isDriver) it.state.frontLeftSeatHeat else it.state.frontRightSeatHeat
+            val next = (cur + 1) % 4
+            it.copy(
+                state = if (isDriver) {
+                    it.state.copy(frontLeftSeatHeat = next)
+                } else {
+                    it.state.copy(frontRightSeatHeat = next)
+                }
+            )
+        }
+    }
+
+    fun toggleSteeringWheelHeat() {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(isSteeringWheelHeated = !it.state.isSteeringWheelHeated))
+        }
+    }
+
+    fun toggleDefrost() {
+        updateActiveVehicle {
+            val next = !it.state.isDefrostOn
+            it.copy(state = it.state.copy(isDefrostOn = next, isClimateOn = next || it.state.isClimateOn))
+        }
+        showBanner("Defrost updated")
+    }
+
+    fun toggleCabinOverheat() {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(cabinOverheatProtection = !it.state.cabinOverheatProtection))
+        }
+    }
+
+    // Charging controls
+    fun toggleCharging() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasBatteryCharging) return
+        val next = !v.state.isCharging
+        updateActiveVehicle {
+            it.copy(
+                state = it.state.copy(
+                    isCharging = next,
+                    isChargePortOpen = next || it.state.isChargePortOpen,
+                    statusSubtitle = if (next) "Charging · ${it.state.chargeRateKw} kW" else "Parked"
+                )
+            )
+        }
+        showBanner(if (next) "Charging started" else "Charging stopped")
+    }
+
+    fun setChargeLimit(percent: Int) {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(chargeLimitPercent = percent.coerceIn(50, 100)))
+        }
+    }
+
+    fun adjustChargeAmps(delta: Int) {
+        updateActiveVehicle {
+            val amps = (it.state.chargeAmps + delta).coerceIn(5, 48)
+            val kw = ((amps * 240.0) / 1000.0 * 10).roundToInt() / 10.0
+            it.copy(state = it.state.copy(chargeAmps = amps, chargeRateKw = kw))
+        }
+    }
+
+    fun toggleBatteryPreconditioning() {
+        updateActiveVehicle {
+            val next = !it.state.isBatteryPreconditioning
+            it.copy(state = it.state.copy(isBatteryPreconditioning = next))
+        }
+        showBanner("Battery preconditioning toggled")
+    }
+
+    // Security controls
+    fun toggleSentryMode() {
+        val v = _uiState.value.activeVehicle ?: return
+        if (!v.capabilities.hasSentryMode) return
+        val next = !v.state.isSentryActive
+        updateActiveVehicle { it.copy(state = it.state.copy(isSentryActive = next)) }
+        showBanner(if (next) "Sentry Mode armed" else "Sentry Mode disarmed")
+    }
+
+    fun toggleValetMode() {
+        updateActiveVehicle { it.copy(state = it.state.copy(isValetMode = !it.state.isValetMode)) }
+        showBanner("Valet Mode updated")
+    }
+
+    fun toggleSpeedLimitMode() {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(isSpeedLimitActive = !it.state.isSpeedLimitActive))
+        }
+        showBanner("Speed Limit Mode updated")
+    }
+
+    fun setSpeedLimitMph(mph: Int) {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(speedLimitMph = mph.coerceIn(50, 120)))
+        }
+    }
+
+    fun triggerSummonMove(direction: String) {
+        showBanner("Summon: Moving $direction slowly…")
+    }
+
+    // Schedule controls
+    fun toggleScheduledPrecondition() {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(scheduledPrecondition = !it.state.scheduledPrecondition))
+        }
+    }
+
+    fun toggleScheduledOffPeak() {
+        updateActiveVehicle {
+            it.copy(state = it.state.copy(scheduledOffPeakCharge = !it.state.scheduledOffPeakCharge))
+        }
+    }
+
+    // Live Capability Customization — lets users toggle any hardware capability on/off
+    // and immediately see the app adapt!
+    fun updateCapabilities(newCaps: VehicleCapabilities) {
+        updateActiveVehicle { it.copy(capabilities = newCaps) }
+        showBanner("Vehicle capabilities updated (${newCaps.supportedFeatureCount} active)")
+    }
+
+    // OBD-II real Bluetooth scanning & reading
+    fun scanPairedObdDevices() {
+        val result = obdClient.getPairedDevices()
+        result.onSuccess { devices ->
+            _uiState.update { it.copy(pairedObdDevices = devices) }
+            if (devices.isEmpty()) {
+                showBanner("No paired Bluetooth adapters found — pair your ELM327 in Android settings first")
+            }
+        }.onFailure { err ->
+            showBanner(err.message ?: "Bluetooth scan failed")
+        }
+    }
+
+    fun connectObdDevice(device: PairedObdDevice) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isConnectingExternal = true) }
+            val result = obdClient.connectAndReadSnapshot(device.address)
+            _uiState.update { it.copy(isConnectingExternal = false) }
+            result.onSuccess { snap ->
+                updateActiveVehicle { v ->
+                    v.copy(
+                        obdDeviceAddress = device.address,
+                        state = v.state.copy(
+                            obdConnected = true,
+                            obdRpm = snap.rpm ?: v.state.obdRpm,
+                            obdSpeedMph = snap.speedMph ?: v.state.obdSpeedMph,
+                            obdCoolantTempF = snap.coolantTempF ?: v.state.obdCoolantTempF,
+                            fuelPercent = snap.fuelPercent ?: v.state.fuelPercent,
+                            obdBatteryVoltage = snap.batteryVoltage ?: v.state.obdBatteryVoltage,
+                            dtcCodes = snap.dtcCodes,
+                            statusSubtitle = "OBD-II Live · ${device.name}",
+                            lastUpdatedLabel = "Just now"
+                        )
+                    )
+                }
+                showBanner("OBD-II synced with ${device.name}")
+            }.onFailure { err ->
+                showBanner(err.message ?: "OBD-II connection failed")
+            }
+        }
+    }
+
+    fun clearSimulatedDtcCodes() {
+        updateActiveVehicle { it.copy(state = it.state.copy(dtcCodes = emptyList())) }
+        showBanner("Diagnostic trouble codes cleared")
+    }
+
+    // Smartcar live import
+    fun importSmartcarVehicle(accessToken: String) {
+        if (accessToken.isBlank()) {
+            showBanner("Enter a Smartcar OAuth access token first")
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isConnectingExternal = true) }
+            val res = smartcarClient.fetchPrimaryVehicle(accessToken.trim())
+            _uiState.update { it.copy(isConnectingExternal = false) }
+            res.onSuccess { vehicle ->
+                addVehicle(vehicle)
+                showBanner("Imported ${vehicle.name} via Smartcar")
+            }.onFailure { err ->
+                showBanner("Smartcar error: ${err.message}")
+            }
+        }
+    }
+
+    fun addCustomVehicle(
+        name: String,
+        year: Int,
+        make: String,
+        model: String,
+        bodyStyle: BodyStyle,
+        paintHex: Long,
+        powertrain: PowertrainType,
+        connectionType: ConnectionType,
+        capabilities: VehicleCapabilities
+    ) {
+        val vehicle = Vehicle(
+            id = "custom-${UUID.randomUUID().toString().take(8)}",
+            name = name.ifBlank { "$make $model" },
+            year = year,
+            make = make.ifBlank { "Custom" },
+            model = model.ifBlank { "Vehicle" },
+            trim = powertrain.displayName,
+            vin = "APEX${Random.nextInt(100000, 999999)}001",
+            bodyStyle = bodyStyle,
+            paintHex = paintHex,
+            powertrain = powertrain,
+            connectionType = connectionType,
+            capabilities = capabilities,
+            state = VehicleState(
+                batteryPercent = 75,
+                electricRangeMiles = if (powertrain == PowertrainType.PLUG_IN_HYBRID) 34 else 260,
+                fuelPercent = 72,
+                fuelRangeMiles = 290,
+                oilLifePercent = 82,
+                odometerMiles = 12500,
+                statusSubtitle = when (connectionType) {
+                    ConnectionType.OBD2_BLUETOOTH -> "Ready for OBD-II Bluetooth"
+                    ConnectionType.SMARTCAR_API -> "Smartcar Cloud"
+                    ConnectionType.SIMULATOR -> "Parked"
+                }
+            )
+        )
+        addVehicle(vehicle)
+    }
+
+    private fun addVehicle(vehicle: Vehicle) {
+        _uiState.update { ui ->
+            val updated = ui.vehicles + vehicle
+            storage.saveVehicles(updated)
+            storage.saveSelectedVehicleId(vehicle.id)
+            ui.copy(
+                vehicles = updated,
+                selectedIndex = updated.lastIndex,
+                showAddVehicle = false,
+                activeSection = null
+            )
+        }
+        showBanner("Added ${vehicle.name} to garage")
+    }
+
+    fun removeActiveVehicle() {
+        _uiState.update { ui ->
+            if (ui.vehicles.size <= 1) {
+                showBanner("Garage must keep at least one vehicle")
+                return@update ui
+            }
+            val updated = ui.vehicles.filterIndexed { i, _ -> i != ui.selectedIndex }
+            val nextIdx = ui.selectedIndex.coerceAtMost(updated.lastIndex)
+            storage.saveVehicles(updated)
+            storage.saveSelectedVehicleId(updated[nextIdx].id)
+            ui.copy(vehicles = updated, selectedIndex = nextIdx, activeSection = null)
+        }
+        showBanner("Vehicle removed")
+    }
+
+    fun resetDemoGarage() {
+        val defaults = DemoGarageFactory.createDefaultGarage()
+        storage.saveVehicles(defaults)
+        storage.saveSelectedVehicleId(defaults.first().id)
+        _uiState.update {
+            it.copy(vehicles = defaults, selectedIndex = 0, activeSection = null)
+        }
+        showBanner("Demo garage restored")
+    }
+
+    override fun onCleared() {
+        obdClient.disconnect()
+        super.onCleared()
+    }
+}
