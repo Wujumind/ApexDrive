@@ -2,8 +2,11 @@ package com.apexdrive.app.data.openpilot
 
 import com.apexdrive.app.domain.model.OpenpilotConnectionMode
 import com.apexdrive.app.domain.model.OpenpilotDeviceInfo
+import com.apexdrive.app.domain.model.OpenpilotFork
 import com.apexdrive.app.domain.model.OpenpilotParamKeys
 import com.apexdrive.app.domain.model.OpenpilotSettings
+import com.apexdrive.app.domain.model.SunnypilotParamKeys
+import com.apexdrive.app.domain.model.SunnypilotSettings
 import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -41,18 +44,51 @@ class OpenpilotClient(
         private const val ATHENA_BASE = "https://athena.comma.ai"
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        // Default comma 3X / comma 3 hotspot, USB tether, and mDNS local addresses
+        // Default comma 3X / comma 3 hotspot, USB tether, and mDNS local addresses (stock openpilot + sunnypilot)
         val DEFAULT_LOCAL_CANDIDATES = listOf(
             "192.168.43.1",
             "192.168.42.129",
             "comma.local",
+            "sunnypilot.local",
             "tici.local",
             "tizi.local",
             "openpilot.local"
         )
         private val LOCAL_HTTP_PORTS = listOf(8082, 5000, 8080)
 
-        fun buildAthenaGetParamsPayload(keys: List<String> = OpenpilotParamKeys.allManagedKeys, id: Int = 1): String {
+        /**
+         * Automatically classifies whether a connected device is running stock openpilot
+         * or sunnypilot based on GitRemote, GitBranch, Version, or sunnypilot-specific Params.
+         */
+        fun detectFork(
+            gitRemote: String? = null,
+            gitBranch: String? = null,
+            version: String? = null,
+            params: Map<String, String> = emptyMap()
+        ): OpenpilotFork {
+            val combinedMeta = listOfNotNull(gitRemote, gitBranch, version, params["GitRemote"], params["GitBranch"], params["Version"])
+                .joinToString(" ")
+                .lowercase()
+
+            val hasSunnyMeta = combinedMeta.contains("sunny") ||
+                combinedMeta.contains("sp-") ||
+                combinedMeta.contains("release-c3") ||
+                combinedMeta.contains("staging-c3") ||
+                combinedMeta.contains("dev-c3")
+
+            val hasSunnyParams = SunnypilotParamKeys.allManagedKeys.any { it in params }
+
+            return if (hasSunnyMeta || hasSunnyParams) {
+                OpenpilotFork.SUNNYPILOT
+            } else {
+                OpenpilotFork.STOCK_OPENPILOT
+            }
+        }
+
+        fun buildAthenaGetParamsPayload(
+            keys: List<String> = OpenpilotParamKeys.allManagedKeys + SunnypilotParamKeys.allManagedKeys + listOf("GitRemote", "GitBranch", "Version"),
+            id: Int = 1
+        ): String {
             val root = JsonObject().apply {
                 addProperty("jsonrpc", "2.0")
                 addProperty("method", "getParams")
@@ -114,20 +150,23 @@ class OpenpilotClient(
                 if (detected != null) return@withContext detected
             }
 
-            // 2. Check openpilot AGNOS SSH port 22 on known comma hostnames or explicit IP
-            if (host == customHost?.trim() || host.contains("comma") || host.contains("tici") || host.contains("tizi") || host == "192.168.43.1") {
+            // 2. Check openpilot / sunnypilot AGNOS SSH port 22 on known comma hostnames or explicit IP
+            if (host == customHost?.trim() || host.contains("comma") || host.contains("sunny") || host.contains("tici") || host.contains("tizi") || host == "192.168.43.1") {
                 if (probeTcpPort(host, 22)) {
+                    val fork = if (host.contains("sunny", ignoreCase = true)) OpenpilotFork.SUNNYPILOT else OpenpilotFork.STOCK_OPENPILOT
                     return@withContext OpenpilotDeviceInfo(
                         detected = true,
+                        fork = fork,
                         connectionMode = OpenpilotConnectionMode.LOCAL_WIFI,
                         dongleId = "local-${host.replace(".", "")}",
                         deviceModel = "comma 3X (Local Wi-Fi)",
                         alias = host,
                         openpilotVersion = "0.9.8",
-                        gitBranch = "local-lan",
+                        gitBranch = if (fork == OpenpilotFork.SUNNYPILOT) "release-c3" else "local-lan",
                         hostAddress = "http://$host:8082",
                         isOnline = true,
-                        settings = OpenpilotSettings()
+                        settings = OpenpilotSettings(),
+                        sunnypilotSettings = SunnypilotSettings()
                     )
                 }
             }
@@ -150,23 +189,33 @@ class OpenpilotClient(
                         }.getOrDefault(emptyMap())
 
                         val looksLikeOpenpilot = body.contains("Openpilot", ignoreCase = true) ||
+                            body.contains("sunnypilot", ignoreCase = true) ||
+                            body.contains("EnableMads", ignoreCase = true) ||
                             body.contains("DongleId", ignoreCase = true) ||
                             body.contains("comma", ignoreCase = true) ||
                             body.contains("ExperimentalMode", ignoreCase = true)
 
                         if (looksLikeOpenpilot) {
+                            val detectedFork = detectFork(
+                                gitRemote = parsedParams["GitRemote"],
+                                gitBranch = parsedParams["GitBranch"],
+                                version = parsedParams["Version"],
+                                params = parsedParams
+                            )
                             return OpenpilotDeviceInfo(
                                 detected = true,
+                                fork = detectedFork,
                                 connectionMode = OpenpilotConnectionMode.LOCAL_WIFI,
                                 dongleId = parsedParams["DongleId"] ?: "local-$host",
                                 deviceModel = mapDeviceTypeToModel(parsedParams["DeviceType"]),
                                 alias = host,
                                 openpilotVersion = parsedParams["Version"] ?: "0.9.8",
-                                gitBranch = parsedParams["GitBranch"] ?: "release3",
+                                gitBranch = parsedParams["GitBranch"] ?: if (detectedFork == OpenpilotFork.SUNNYPILOT) "release-c3" else "release3",
                                 hostAddress = baseUrl,
                                 isOnline = true,
                                 carFingerprint = parsedParams["CarParams"] ?: "",
-                                settings = OpenpilotSettings.fromParamMap(parsedParams)
+                                settings = OpenpilotSettings.fromParamMap(parsedParams),
+                                sunnypilotSettings = SunnypilotSettings.fromParamMap(parsedParams)
                             )
                         }
                     }
@@ -228,28 +277,37 @@ class OpenpilotClient(
             val alias = deviceObj.get("alias")?.takeIf { !it.isJsonNull }?.asString ?: model
             val isOnline = deviceObj.get("is_online")?.asBoolean ?: false
             val version = deviceObj.get("openpilot_version")?.takeIf { !it.isJsonNull }?.asString ?: "0.9.8"
+            val gitRemote = deviceObj.get("git_remote")?.takeIf { !it.isJsonNull }?.asString
+            val gitBranch = deviceObj.get("git_branch")?.takeIf { !it.isJsonNull }?.asString ?: "release3"
 
             var settings = OpenpilotSettings()
+            var sunnySettings = SunnypilotSettings()
+            var remoteParams = emptyMap<String, String>()
             if (dongleId.isNotBlank() && isOnline) {
                 fetchAthenaParams(dongleId, token).onSuccess { map ->
+                    remoteParams = map
                     if (map.isNotEmpty()) {
                         settings = OpenpilotSettings.fromParamMap(map, settings)
+                        sunnySettings = SunnypilotSettings.fromParamMap(map, sunnySettings)
                     }
                 }
             }
+            val detectedFork = detectFork(gitRemote, gitBranch, version, remoteParams)
 
             Result.success(
                 OpenpilotDeviceInfo(
                     detected = true,
+                    fork = detectedFork,
                     connectionMode = OpenpilotConnectionMode.COMMA_ATHENA,
                     dongleId = dongleId,
                     deviceModel = model,
                     alias = alias,
                     openpilotVersion = version,
-                    gitBranch = "release3",
+                    gitBranch = gitBranch,
                     commaJwtToken = token,
                     isOnline = isOnline,
-                    settings = settings
+                    settings = settings,
+                    sunnypilotSettings = sunnySettings
                 )
             )
         } catch (e: Exception) {

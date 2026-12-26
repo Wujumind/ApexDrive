@@ -371,7 +371,7 @@ private fun CompatibleCarCard(
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "openpilot",
+                                text = "openpilot / sp",
                                 color = ApexColors.AccentEmerald,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold

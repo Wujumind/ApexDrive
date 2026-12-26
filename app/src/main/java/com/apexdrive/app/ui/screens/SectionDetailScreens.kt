@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexdrive.app.domain.model.ClimateKeeperMode
 import com.apexdrive.app.domain.model.MenuSection
+import com.apexdrive.app.domain.model.OpenpilotFork
 import com.apexdrive.app.domain.model.Vehicle
 import com.apexdrive.app.ui.components.TeslaActionTile
 import com.apexdrive.app.ui.components.TeslaCard
@@ -1083,9 +1084,9 @@ private fun SpecsAndCapabilitiesDetail(
         }
     }
 
-    // comma.ai openpilot Hardware Detection Card
+    // comma.ai openpilot & sunnypilot Hardware Detection Card
     Text(
-        text = "OPENPILOT HARDWARE DETECTION (COMMA 3X / 3 / TWO)",
+        text = "OPENPILOT / SUNNYPILOT HARDWARE DETECTION (COMMA 3X / 3)",
         color = ApexColors.TextMuted,
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
@@ -1095,8 +1096,8 @@ private fun SpecsAndCapabilitiesDetail(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (opDevice.detected) {
                 Text(
-                    text = "Detected: ${opDevice.deviceModel} (${opDevice.connectionMode.label})",
-                    color = ApexColors.AccentEmerald,
+                    text = "Detected: ${opDevice.fork.displayName} on ${opDevice.deviceModel} (${opDevice.connectionMode.label})",
+                    color = if (opDevice.isSunnypilot) ApexColors.AccentAmber else ApexColors.AccentEmerald,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1106,18 +1107,18 @@ private fun SpecsAndCapabilitiesDetail(
                         colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Open openpilot Settings", fontSize = 12.sp)
+                        Text("Open ${opDevice.fork.displayName} Settings", fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = viewModel::disconnectOpenpilotDevice,
-                        modifier = Modifier.weight(0.6f)
+                        modifier = Modifier.weight(0.55f)
                     ) {
                         Text("Unpair", color = ApexColors.AccentRed, fontSize = 12.sp)
                     }
                 }
             } else {
                 Text(
-                    text = "No openpilot device detected — the openpilot menu stays hidden until a comma 3X / comma 3 is found.",
+                    text = "No openpilot or sunnypilot device detected — menus stay hidden until a comma device is found. Auto-detects stock openpilot vs. sunnypilot (MADS/NNLC).",
                     color = ApexColors.TextSecondary,
                     fontSize = 12.sp
                 )
@@ -1135,7 +1136,7 @@ private fun SpecsAndCapabilitiesDetail(
                     colors = ButtonDefaults.buttonColors(containerColor = ApexColors.SurfaceElevated, contentColor = ApexColors.TextPrimary),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (uiState.isConnectingExternal) "Scanning…" else "Scan Wi-Fi / Hotspot for openpilot")
+                    Text(if (uiState.isConnectingExternal) "Scanning…" else "Scan Wi-Fi / Hotspot (openpilot & sunnypilot)")
                 }
                 HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
                 OutlinedTextField(
@@ -1146,20 +1147,26 @@ private fun SpecsAndCapabilitiesDetail(
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
+                Button(
+                    onClick = { viewModel.connectOpenpilotViaCloud(commaJwt) },
+                    enabled = !uiState.isConnectingExternal && commaJwt.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Link comma.ai Cloud (Auto-Detects Fork)", fontSize = 12.sp)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    Button(
-                        onClick = { viewModel.connectOpenpilotViaCloud(commaJwt) },
-                        enabled = !uiState.isConnectingExternal && commaJwt.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue),
+                    OutlinedButton(
+                        onClick = { viewModel.simulateOpenpilotDevice(OpenpilotFork.STOCK_OPENPILOT) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Link comma Cloud", fontSize = 12.sp)
+                        Text("Demo openpilot", color = ApexColors.TextPrimary, fontSize = 12.sp)
                     }
                     OutlinedButton(
-                        onClick = viewModel::simulateOpenpilotDevice,
+                        onClick = { viewModel.simulateOpenpilotDevice(OpenpilotFork.SUNNYPILOT) },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text("Demo comma 3X", color = ApexColors.TextPrimary, fontSize = 12.sp)
+                        Text("Demo sunnypilot", color = ApexColors.AccentAmber, fontSize = 12.sp)
                     }
                 }
             }

@@ -21,10 +21,16 @@ import com.apexdrive.app.domain.model.ConnectionType
 import com.apexdrive.app.domain.model.MenuSection
 import com.apexdrive.app.domain.model.OpenpilotConnectionMode
 import com.apexdrive.app.domain.model.OpenpilotDeviceInfo
+import com.apexdrive.app.domain.model.OpenpilotFork
 import com.apexdrive.app.domain.model.OpenpilotParamKeys
 import com.apexdrive.app.domain.model.OpenpilotPersonality
+import com.apexdrive.app.domain.model.OpenpilotSettings
 import com.apexdrive.app.domain.model.PowertrainType
 import com.apexdrive.app.domain.model.QuickAction
+import com.apexdrive.app.domain.model.SunnypilotLaneMode
+import com.apexdrive.app.domain.model.SunnypilotParamKeys
+import com.apexdrive.app.domain.model.SunnypilotSettings
+import com.apexdrive.app.domain.model.SunnypilotSlcPolicy
 import com.apexdrive.app.domain.model.Vehicle
 import com.apexdrive.app.domain.model.VehicleCapabilities
 import com.apexdrive.app.domain.model.VehicleState
@@ -752,9 +758,9 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
 
             if (detected != null) {
                 attachOpenpilotDevice(detected)
-                showBanner("openpilot detected: ${detected.deviceModel}")
+                showBanner("${detected.fork.displayName} detected: ${detected.deviceModel}")
             } else if (!silent) {
-                showBanner("No openpilot device found on local Wi-Fi / hotspot")
+                showBanner("No openpilot / sunnypilot device found on local Wi-Fi")
             }
         }
     }
@@ -766,29 +772,31 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update { it.copy(isConnectingExternal = false) }
             res.onSuccess { device ->
                 attachOpenpilotDevice(device)
-                showBanner("Connected ${device.deviceModel} via comma.ai Cloud")
+                showBanner("Connected ${device.fork.displayName} (${device.deviceModel}) via comma.ai Cloud")
             }.onFailure { err ->
                 showBanner("comma.ai error: ${err.message}")
             }
         }
     }
 
-    fun simulateOpenpilotDevice() {
+    fun simulateOpenpilotDevice(fork: OpenpilotFork = OpenpilotFork.STOCK_OPENPILOT) {
         val active = _uiState.value.activeVehicle ?: return
         val fingerprint = "${active.make.uppercase()}_${active.model.uppercase().replace(" ", "_")}_${active.year}"
+        val isSunny = fork == OpenpilotFork.SUNNYPILOT
         val demoDevice = OpenpilotDeviceInfo(
             detected = true,
+            fork = fork,
             connectionMode = OpenpilotConnectionMode.SIMULATED,
-            dongleId = "c3x8f4a29b10e7d4",
+            dongleId = if (isSunny) "sp3x9d2b71c4a8f0" else "c3x8f4a29b10e7d4",
             deviceModel = "comma 3X",
-            alias = "${active.name} comma 3X",
-            openpilotVersion = "0.9.8",
-            gitBranch = "release3",
+            alias = "${active.name} ${fork.displayName}",
+            openpilotVersion = if (isSunny) "0.9.8-sp" else "0.9.8",
+            gitBranch = if (isSunny) "release-c3" else "release3",
             isOnline = true,
             carFingerprint = fingerprint
         )
         attachOpenpilotDevice(demoDevice)
-        showBanner("Detected comma 3X — openpilot settings unlocked")
+        showBanner("Detected ${fork.displayName} on comma 3X — settings unlocked")
     }
 
     private fun attachOpenpilotDevice(device: OpenpilotDeviceInfo) {
@@ -824,16 +832,26 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
                     res.onSuccess { map ->
                         if (map.isNotEmpty()) {
                             updateActiveVehicle { v ->
-                                val updatedSettings = com.apexdrive.app.domain.model.OpenpilotSettings
-                                    .fromParamMap(map, v.state.openpilotDevice.settings)
+                                val curDev = v.state.openpilotDevice
+                                val updatedSettings = OpenpilotSettings.fromParamMap(map, curDev.settings)
+                                val updatedSunny = SunnypilotSettings.fromParamMap(map, curDev.sunnypilotSettings)
+                                val detectedFork = OpenpilotClient.detectFork(
+                                    gitBranch = curDev.gitBranch,
+                                    version = curDev.openpilotVersion,
+                                    params = map
+                                )
                                 v.copy(
                                     state = v.state.copy(
-                                        openpilotDevice = v.state.openpilotDevice.copy(settings = updatedSettings)
+                                        openpilotDevice = curDev.copy(
+                                            fork = detectedFork,
+                                            settings = updatedSettings,
+                                            sunnypilotSettings = updatedSunny
+                                        )
                                     )
                                 )
                             }
                         }
-                        showBanner("Synced openpilot params from comma.ai Cloud")
+                        showBanner("Synced ${device.fork.displayName} params from comma.ai Cloud")
                     }.onFailure { err ->
                         showBanner("Sync failed: ${err.message}")
                     }
@@ -913,6 +931,92 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             } else {
                 showBanner("Saved locally; device sync failed: ${res.exceptionOrNull()?.message}")
             }
+        }
+    }
+
+    // sunnypilot-specific live Params updates
+    fun updateSunnypilotToggle(paramKey: String, enabled: Boolean) {
+        val vehicle = _uiState.value.activeVehicle ?: return
+        val device = vehicle.state.openpilotDevice
+        if (!device.detected || !device.isSunnypilot) return
+
+        updateActiveVehicle { v ->
+            val cur = v.state.openpilotDevice.sunnypilotSettings
+            val next = when (paramKey) {
+                SunnypilotParamKeys.ENABLE_MADS -> cur.copy(enableMads = enabled)
+                SunnypilotParamKeys.MADS_MAIN_ENABLED -> cur.copy(madsMainEnabled = enabled)
+                SunnypilotParamKeys.MADS_LANE_CHANGE_ASSIST -> cur.copy(madsLaneChangeAssist = enabled)
+                SunnypilotParamKeys.NEURAL_NETWORK_LATERAL -> cur.copy(neuralNetworkLateralControl = enabled)
+                SunnypilotParamKeys.DYNAMIC_EXPERIMENTAL -> cur.copy(dynamicExperimentalControl = enabled)
+                SunnypilotParamKeys.SPEED_LIMIT_CONTROL -> cur.copy(speedLimitControl = enabled)
+                SunnypilotParamKeys.VISION_TURN_CONTROL -> cur.copy(visionTurnControl = enabled)
+                SunnypilotParamKeys.MAP_TURN_CONTROL -> cur.copy(mapTurnControl = enabled)
+                SunnypilotParamKeys.HANDS_ON_WHEEL_MONITOR -> cur.copy(handsOnWheelMonitoring = enabled)
+                else -> cur
+            }
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(sunnypilotSettings = next)))
+        }
+
+        val value = if (enabled) "1" else "0"
+        viewModelScope.launch {
+            val res = openpilotClient.pushParamUpdate(device, paramKey, value)
+            if (res.isSuccess) {
+                showBanner("sunnypilot · $paramKey = $value")
+            } else {
+                showBanner("Saved locally; sync failed: ${res.exceptionOrNull()?.message}")
+            }
+        }
+    }
+
+    fun updateSunnypilotSlcPolicy(policy: SunnypilotSlcPolicy) {
+        val device = _uiState.value.activeVehicle?.state?.openpilotDevice ?: return
+        if (!device.detected || !device.isSunnypilot) return
+        updateActiveVehicle { v ->
+            val next = v.state.openpilotDevice.sunnypilotSettings.copy(speedLimitPolicy = policy)
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(sunnypilotSettings = next)))
+        }
+        viewModelScope.launch {
+            openpilotClient.pushParamUpdate(device, SunnypilotParamKeys.SPEED_LIMIT_POLICY, policy.paramValue.toString())
+            showBanner("Speed Limit Policy: ${policy.label}")
+        }
+    }
+
+    fun updateSunnypilotSlcOffset(offsetMph: Int) {
+        val clamped = offsetMph.coerceIn(-5, 15)
+        val device = _uiState.value.activeVehicle?.state?.openpilotDevice ?: return
+        if (!device.detected || !device.isSunnypilot) return
+        updateActiveVehicle { v ->
+            val next = v.state.openpilotDevice.sunnypilotSettings.copy(speedLimitOffsetMph = clamped)
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(sunnypilotSettings = next)))
+        }
+        viewModelScope.launch {
+            openpilotClient.pushParamUpdate(device, SunnypilotParamKeys.SPEED_LIMIT_OFFSET, clamped.toString())
+        }
+    }
+
+    fun updateSunnypilotLaneMode(mode: SunnypilotLaneMode) {
+        val device = _uiState.value.activeVehicle?.state?.openpilotDevice ?: return
+        if (!device.detected || !device.isSunnypilot) return
+        updateActiveVehicle { v ->
+            val next = v.state.openpilotDevice.sunnypilotSettings.copy(laneMode = mode)
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(sunnypilotSettings = next)))
+        }
+        viewModelScope.launch {
+            openpilotClient.pushParamUpdate(device, SunnypilotParamKeys.DYNAMIC_LANE_PROFILE, mode.paramValue.toString())
+            showBanner("Lane Mode: ${mode.label}")
+        }
+    }
+
+    fun updateSunnypilotDrivingModel(modelName: String) {
+        val device = _uiState.value.activeVehicle?.state?.openpilotDevice ?: return
+        if (!device.detected || !device.isSunnypilot) return
+        updateActiveVehicle { v ->
+            val next = v.state.openpilotDevice.sunnypilotSettings.copy(customDrivingModel = modelName)
+            v.copy(state = v.state.copy(openpilotDevice = v.state.openpilotDevice.copy(sunnypilotSettings = next)))
+        }
+        viewModelScope.launch {
+            openpilotClient.pushParamUpdate(device, SunnypilotParamKeys.CUSTOM_DRIVING_MODEL, modelName)
+            showBanner("Driving Model: $modelName")
         }
     }
 

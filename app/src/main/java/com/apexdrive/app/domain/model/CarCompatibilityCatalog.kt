@@ -59,7 +59,7 @@ data class CompatibleCar(
         )
         if (c.hasTirePressure) add("Tire Pressure (TPMS)")
         if (c.hasObdDiagnostics) add("OBD-II Live RPM & DTCs")
-        if (openpilotSupported) add("openpilot Ready (comma 3X)")
+        if (openpilotSupported) add("openpilot / sunnypilot Ready (MADS)")
     }
 
     /**

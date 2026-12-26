@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -141,7 +142,7 @@ fun VehicleHomeScreen(
                         val meta = resolveMenuMeta(vehicle, section, uiState)
                         TeslaMenuRow(
                             icon = meta.icon,
-                            title = section.title,
+                            title = meta.titleOverride ?: section.title,
                             subtitle = meta.subtitle,
                             accentDot = meta.accentDot,
                             onClick = { viewModel.openSection(section) }
@@ -227,7 +228,7 @@ fun VehicleHomeScreen(
                     val meta = resolveMenuMeta(vehicle, section, uiState)
                     TeslaMenuRow(
                         icon = meta.icon,
-                        title = section.title,
+                        title = meta.titleOverride ?: section.title,
                         subtitle = meta.subtitle,
                         accentDot = meta.accentDot,
                         onClick = { viewModel.openSection(section) }
@@ -484,7 +485,8 @@ private fun SoftwareUpdateBanner(versionTag: String, onClick: () -> Unit) {
 private data class MenuMeta(
     val icon: ImageVector,
     val subtitle: String,
-    val accentDot: Color? = null
+    val accentDot: Color? = null,
+    val titleOverride: String? = null
 )
 
 private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: GarageUiState): MenuMeta {
@@ -537,14 +539,19 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: Gar
         MenuSection.OPENPILOT -> {
             val op = st.openpilotDevice
             val modeSummary = buildList {
-                add(if (op.settings.openpilotEnabled) "Enabled" else "Dashcam Only")
+                if (op.isSunnypilot && op.sunnypilotSettings.enableMads) add("MADS On")
+                else add(if (op.settings.openpilotEnabled) "Enabled" else "Dashcam Only")
+                if (op.isSunnypilot && op.sunnypilotSettings.neuralNetworkLateralControl) add("NNLC")
                 add(op.settings.personality.label)
                 if (op.settings.experimentalMode) add("Experimental")
             }.joinToString(" · ")
             MenuMeta(
-                icon = Icons.Rounded.Memory,
+                icon = if (op.isSunnypilot) Icons.Rounded.WbSunny else Icons.Rounded.Memory,
+                titleOverride = op.fork.displayName,
                 subtitle = "${op.deviceModel} · $modeSummary",
-                accentDot = if (op.settings.openpilotEnabled) ApexColors.AccentEmerald else ApexColors.AccentAmber
+                accentDot = if (op.isSunnypilot) ApexColors.AccentAmber
+                else if (op.settings.openpilotEnabled) ApexColors.AccentEmerald
+                else ApexColors.AccentAmber
             )
         }
         MenuSection.SUMMON -> MenuMeta(

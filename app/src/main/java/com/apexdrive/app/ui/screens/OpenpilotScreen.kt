@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,11 +26,14 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -41,16 +46,24 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.apexdrive.app.domain.model.OpenpilotParamKeys
 import com.apexdrive.app.domain.model.OpenpilotPersonality
+import com.apexdrive.app.domain.model.SunnypilotLaneMode
+import com.apexdrive.app.domain.model.SunnypilotParamKeys
+import com.apexdrive.app.domain.model.SunnypilotSlcPolicy
 import com.apexdrive.app.domain.model.Vehicle
 import com.apexdrive.app.ui.components.TeslaCard
 import com.apexdrive.app.ui.components.TeslaToggleRow
 import com.apexdrive.app.ui.theme.ApexColors
 import com.apexdrive.app.viewmodel.GarageViewModel
+import kotlin.math.roundToInt
 
 /**
- * Tesla Autopilot-inspired settings screen for comma.ai openpilot hardware.
- * Only surfaced when an openpilot device is actually detected/connected.
+ * Tesla Autopilot-inspired settings screen for comma.ai openpilot AND sunnypilot.
+ * Automatically adapts to the detected fork:
+ * - Stock openpilot: shows standard openpilot Params only (hides sunnypilot-only controls).
+ * - sunnypilot: automatically unlocks MADS, NNLC, DEC, Speed Limit Control, V-TSC/M-TSC,
+ *   Dynamic Lane Profile, and Custom Driving Model selection.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OpenpilotScreen(
     vehicle: Vehicle,
@@ -60,6 +73,9 @@ fun OpenpilotScreen(
 ) {
     val device = vehicle.state.openpilotDevice
     val settings = device.settings
+    val sunny = device.sunnypilotSettings
+    val isSunny = device.isSunnypilot
+    val brandAccent = if (isSunny) ApexColors.AccentAmber else ApexColors.AccentEmerald
 
     Column(
         modifier = Modifier
@@ -80,12 +96,33 @@ fun OpenpilotScreen(
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "openpilot",
-                    color = ApexColors.TextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = device.fork.displayName,
+                        color = ApexColors.TextPrimary,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (isSunny) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ApexColors.AccentAmber.copy(alpha = 0.16f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "MADS · NNLC",
+                                color = ApexColors.AccentAmber,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = "${device.deviceModel} · ${device.connectionMode.label}",
                     color = ApexColors.TextMuted,
@@ -123,13 +160,13 @@ fun OpenpilotScreen(
                                 modifier = Modifier
                                     .size(38.dp)
                                     .clip(CircleShape)
-                                    .background(ApexColors.AccentEmerald.copy(alpha = 0.14f)),
+                                    .background(brandAccent.copy(alpha = 0.14f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Memory,
+                                    imageVector = if (isSunny) Icons.Rounded.WbSunny else Icons.Rounded.Memory,
                                     contentDescription = null,
-                                    tint = ApexColors.AccentEmerald,
+                                    tint = brandAccent,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -141,7 +178,7 @@ fun OpenpilotScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = "openpilot v${device.openpilotVersion} · ${device.gitBranch}",
+                                    text = "${device.fork.displayName} v${device.openpilotVersion} · ${device.gitBranch}",
                                     color = ApexColors.TextSecondary,
                                     fontSize = 12.sp
                                 )
@@ -187,18 +224,264 @@ fun OpenpilotScreen(
                 }
             }
 
-            // Master openpilot toggle
+            // Master openpilot/sunnypilot toggle
             TeslaCard {
-                Column {
-                    TeslaToggleRow(
-                        title = "Enable openpilot",
-                        subtitle = "Lane centering & adaptive cruise control (${OpenpilotParamKeys.OPENPILOT_ENABLED})",
-                        checked = settings.openpilotEnabled,
-                        activeColor = ApexColors.AccentEmerald,
-                        onCheckedChange = {
-                            viewModel.updateOpenpilotToggle(OpenpilotParamKeys.OPENPILOT_ENABLED, it)
+                TeslaToggleRow(
+                    title = "Enable ${device.fork.displayName}",
+                    subtitle = "Lane centering & adaptive cruise control (${OpenpilotParamKeys.OPENPILOT_ENABLED})",
+                    checked = settings.openpilotEnabled,
+                    activeColor = brandAccent,
+                    onCheckedChange = {
+                        viewModel.updateOpenpilotToggle(OpenpilotParamKeys.OPENPILOT_ENABLED, it)
+                    }
+                )
+            }
+
+            // =====================================================================
+            // SUNNYPILOT-EXCLUSIVE CONTROLS (hidden automatically on stock openpilot)
+            // =====================================================================
+            if (isSunny) {
+                Text(
+                    text = "SUNNYPILOT · MADS (ALWAYS-ON STEERING)",
+                    color = ApexColors.AccentAmber,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.8.sp
+                )
+                TeslaCard {
+                    Column {
+                        TeslaToggleRow(
+                            title = "Enable MADS",
+                            subtitle = "Decouples steering from gas/brake cruise so lane centering stays active independently (${SunnypilotParamKeys.ENABLE_MADS})",
+                            checked = sunny.enableMads,
+                            activeColor = ApexColors.AccentAmber,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.ENABLE_MADS, it)
+                            }
+                        )
+                        if (sunny.enableMads) {
+                            HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                            TeslaToggleRow(
+                                title = "Engage MADS with Main Cruise Button",
+                                subtitle = "Activates steering assist as soon as Main cruise is toggled on (${SunnypilotParamKeys.MADS_MAIN_ENABLED})",
+                                checked = sunny.madsMainEnabled,
+                                activeColor = ApexColors.AccentAmber,
+                                onCheckedChange = {
+                                    viewModel.updateSunnypilotToggle(SunnypilotParamKeys.MADS_MAIN_ENABLED, it)
+                                }
+                            )
+                            HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                            TeslaToggleRow(
+                                title = "Auto Lane Change Assist",
+                                subtitle = "Smooth blinker-triggered lane changes while MADS is active (${SunnypilotParamKeys.MADS_LANE_CHANGE_ASSIST})",
+                                checked = sunny.madsLaneChangeAssist,
+                                activeColor = ApexColors.AccentAmber,
+                                onCheckedChange = {
+                                    viewModel.updateSunnypilotToggle(SunnypilotParamKeys.MADS_LANE_CHANGE_ASSIST, it)
+                                }
+                            )
                         }
-                    )
+                    }
+                }
+
+                Text(
+                    text = "SUNNYPILOT · STEERING & DRIVING MODEL",
+                    color = ApexColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp
+                )
+                TeslaCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TeslaToggleRow(
+                            title = "Neural Network Lateral Control (NNLC)",
+                            subtitle = "Uses neural-network lateral feedforward for smoother curves (${SunnypilotParamKeys.NEURAL_NETWORK_LATERAL})",
+                            checked = sunny.neuralNetworkLateralControl,
+                            activeColor = ApexColors.AccentEmerald,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.NEURAL_NETWORK_LATERAL, it)
+                            }
+                        )
+
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+
+                        // Dynamic Lane Profile (Auto/E2E | Laneless | Laneful)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Lane Mode", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(SunnypilotParamKeys.DYNAMIC_LANE_PROFILE, color = ApexColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SunnypilotLaneMode.entries.forEach { mode ->
+                                val selected = sunny.laneMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) ApexColors.AccentAmber.copy(alpha = 0.18f) else ApexColors.SurfaceElevated)
+                                        .border(0.9.dp, if (selected) ApexColors.AccentAmber else Color.Transparent, RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.updateSunnypilotLaneMode(mode) }
+                                        .padding(vertical = 9.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = mode.label,
+                                        color = if (selected) ApexColors.TextPrimary else ApexColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+
+                        // Custom Driving Model Selector
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Driving Model", color = ApexColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text(SunnypilotParamKeys.CUSTOM_DRIVING_MODEL, color = ApexColors.TextMuted, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SunnypilotParamKeys.availableDrivingModels.forEach { modelName ->
+                                val selected = sunny.customDrivingModel == modelName
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (selected) ApexColors.PureWhite else ApexColors.SurfaceElevated)
+                                        .border(0.8.dp, if (selected) ApexColors.PureWhite else ApexColors.Hairline, RoundedCornerShape(10.dp))
+                                        .clickable { viewModel.updateSunnypilotDrivingModel(modelName) }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = modelName,
+                                        color = if (selected) ApexColors.ObsidianBg else ApexColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "SUNNYPILOT · SPEED LIMIT & CURVE CONTROL",
+                    color = ApexColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp
+                )
+                TeslaCard {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TeslaToggleRow(
+                            title = "Dynamic Experimental Control (DEC)",
+                            subtitle = "Automatically blends chill highway cruise and End-to-End Experimental Mode (${SunnypilotParamKeys.DYNAMIC_EXPERIMENTAL})",
+                            checked = sunny.dynamicExperimentalControl,
+                            activeColor = ApexColors.AccentBlue,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.DYNAMIC_EXPERIMENTAL, it)
+                            }
+                        )
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                        TeslaToggleRow(
+                            title = "Vision Turn Speed Control (V-TSC)",
+                            subtitle = "Slows smoothly for upcoming curves predicted by the vision model (${SunnypilotParamKeys.VISION_TURN_CONTROL})",
+                            checked = sunny.visionTurnControl,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.VISION_TURN_CONTROL, it)
+                            }
+                        )
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                        TeslaToggleRow(
+                            title = "Map Turn Speed Control (M-TSC)",
+                            subtitle = "Uses offline OpenStreetMap curvature to reduce speed before turns (${SunnypilotParamKeys.MAP_TURN_CONTROL})",
+                            checked = sunny.mapTurnControl,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.MAP_TURN_CONTROL, it)
+                            }
+                        )
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                        TeslaToggleRow(
+                            title = "Speed Limit Control (SLC)",
+                            subtitle = "Automatically adjusts cruising speed to match road speed limits (${SunnypilotParamKeys.SPEED_LIMIT_CONTROL})",
+                            checked = sunny.speedLimitControl,
+                            activeColor = ApexColors.AccentAmber,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.SPEED_LIMIT_CONTROL, it)
+                            }
+                        )
+
+                        if (sunny.speedLimitControl) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                SunnypilotSlcPolicy.entries.forEach { policy ->
+                                    val selected = sunny.speedLimitPolicy == policy
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (selected) ApexColors.AccentAmber.copy(alpha = 0.18f) else ApexColors.SurfaceElevated)
+                                            .border(0.9.dp, if (selected) ApexColors.AccentAmber else Color.Transparent, RoundedCornerShape(10.dp))
+                                            .clickable { viewModel.updateSunnypilotSlcPolicy(policy) }
+                                            .padding(vertical = 8.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = policy.label,
+                                            color = if (selected) ApexColors.TextPrimary else ApexColors.TextSecondary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Text(sunny.speedLimitPolicy.desc, color = ApexColors.TextSecondary, fontSize = 11.sp)
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Speed Limit Offset", color = ApexColors.TextSecondary, fontSize = 13.sp)
+                                val sign = if (sunny.speedLimitOffsetMph >= 0) "+" else ""
+                                Text("$sign${sunny.speedLimitOffsetMph} mph", color = ApexColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Slider(
+                                value = sunny.speedLimitOffsetMph.toFloat(),
+                                onValueChange = { viewModel.updateSunnypilotSlcOffset(it.roundToInt()) },
+                                valueRange = -5f..15f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = Color.White,
+                                    activeTrackColor = ApexColors.AccentAmber,
+                                    inactiveTrackColor = ApexColors.SurfaceHighlight
+                                )
+                            )
+                        }
+
+                        HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
+                        TeslaToggleRow(
+                            title = "Hands-on-Wheel Monitoring",
+                            subtitle = "Enable steering-wheel torque checks alongside camera DM (${SunnypilotParamKeys.HANDS_ON_WHEEL_MONITOR})",
+                            checked = sunny.handsOnWheelMonitoring,
+                            onCheckedChange = {
+                                viewModel.updateSunnypilotToggle(SunnypilotParamKeys.HANDS_ON_WHEEL_MONITOR, it)
+                            }
+                        )
+                    }
                 }
             }
 
@@ -262,9 +545,9 @@ fun OpenpilotScreen(
                 }
             }
 
-            // Autopilot & Longitudinal Controls
+            // Core openpilot Driving & Experimental Controls
             Text(
-                text = "DRIVING & EXPERIMENTAL CONTROLS",
+                text = "CORE DRIVING & EXPERIMENTAL CONTROLS",
                 color = ApexColors.TextMuted,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -288,7 +571,7 @@ fun OpenpilotScreen(
                     HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
                     TeslaToggleRow(
                         title = "openpilot Longitudinal Control (Alpha)",
-                        subtitle = "Let openpilot control gas & brakes instead of stock ACC (${OpenpilotParamKeys.ALPHA_LONGITUDINAL})",
+                        subtitle = "Control gas & brakes directly instead of stock ACC (${OpenpilotParamKeys.ALPHA_LONGITUDINAL})",
                         checked = settings.alphaLongitudinalEnabled,
                         activeColor = ApexColors.AccentAmber,
                         onCheckedChange = {
@@ -298,7 +581,7 @@ fun OpenpilotScreen(
                     HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
                     TeslaToggleRow(
                         title = "Disengage on Accelerator Pedal",
-                        subtitle = "Pressing gas pedal immediately disengages openpilot (${OpenpilotParamKeys.DISENGAGE_ON_ACCELERATOR})",
+                        subtitle = "Pressing gas pedal immediately disengages cruise (${OpenpilotParamKeys.DISENGAGE_ON_ACCELERATOR})",
                         checked = settings.disengageOnAccelerator,
                         onCheckedChange = {
                             viewModel.updateOpenpilotToggle(OpenpilotParamKeys.DISENGAGE_ON_ACCELERATOR, it)
@@ -355,7 +638,7 @@ fun OpenpilotScreen(
                     HorizontalDivider(color = ApexColors.Hairline, thickness = 0.6.dp)
                     TeslaToggleRow(
                         title = "Use Metric System (km/h)",
-                        subtitle = "Switch openpilot HUD to kilometers per hour (${OpenpilotParamKeys.IS_METRIC})",
+                        subtitle = "Switch HUD to kilometers per hour (${OpenpilotParamKeys.IS_METRIC})",
                         checked = settings.isMetric,
                         onCheckedChange = {
                             viewModel.updateOpenpilotToggle(OpenpilotParamKeys.IS_METRIC, it)
