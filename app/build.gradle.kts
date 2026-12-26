@@ -84,6 +84,10 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
 
+    // Android Auto (Jetpack Car App Library)
+    implementation("androidx.car.app:app:1.7.0")
+    implementation("androidx.car.app:app-projected:1.7.0")
+
     debugImplementation("androidx.compose.ui:ui-tooling-android:1.10.4")
     debugImplementation("androidx.compose.ui:ui-test-manifest:1.10.4")
 

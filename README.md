@@ -22,6 +22,19 @@ See the full **[Car Compatibility List (COMPATIBILITY.md)](./COMPATIBILITY.md)**
 4. **Smartcar Cloud API** (`SmartcarApiClient`) — Connects to 35+ automakers via Smartcar API v2.0 and **auto-detects capabilities** directly from the car's granted Smartcar permissions.
 5. **Custom Capability Matrix** — Add your own car and toggle individual hardware features on or off inside **Specs & Capabilities**.
 
+## Android Auto Support
+ApexDrive implements the official **Jetpack Car App Library (`androidx.car.app`)** via `ApexCarAppService` so it appears directly on your car's **Android Auto app launcher**:
+- **Switch Cars** right from your car screen (`Switch Car` top bar action)
+- **Live Bluetooth OBD-II Telemetry** on your car display (Speed, RPM, Throttle, Boost PSI, Coolant, 12V, Fuel, DTCs)
+- **Adaptive Controls Grid, Climate, EV Charging / Fuel & Range, Nearby Chargers/Gas**, and **openpilot / sunnypilot** live toggles (only shown when a comma device is detected)
+
+### Launching a Sideloaded APK in Android Auto (1-Time Setup)
+Because Android Auto hides non-Play-Store apps by default:
+1. On your phone, open **Settings → Connected devices → Android Auto** (or search **Android Auto** in Settings).
+2. Scroll to the bottom and tap **Version** 10 times to enable **Developer Mode**.
+3. Tap the top-right **`⋮`** menu → **Developer settings** → check **Unknown sources**.
+4. Plug into (or connect wirelessly to) Android Auto — **ApexDrive** now appears in your car's Android Auto app launcher!
+
 ## Building, Installing & Pushing OTA Updates
 
 ### How In-App Over-the-Air (OTA) Updates Work

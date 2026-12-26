@@ -1388,4 +1388,15 @@ private fun SoftwareUpdateDetail(uiState: GarageUiState, viewModel: GarageViewMo
             }
         }
     }
+
+    TeslaCard {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Android Auto Support", color = ApexColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "ApexDrive is registered as an Android Auto app. To launch it on your car's screen after sideloading from GitHub:\n1. Open Android Auto settings on your phone\n2. Scroll to Version and tap it 10 times to unlock Developer Mode\n3. Tap ⋮ → Developer settings → enable \"Unknown sources\"\n4. Connect to Android Auto and launch ApexDrive from your car's app launcher.",
+                color = ApexColors.TextSecondary,
+                fontSize = 12.sp
+            )
+        }
+    }
 }
