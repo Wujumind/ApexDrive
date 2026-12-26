@@ -21,6 +21,7 @@ enum class MenuSection(val title: String) {
     SECURITY("Security & Drivers"),
     OPENPILOT("openpilot"),
     SUMMON("Summon"),
+    OBD_DRIVE("Live Drive Display"),
     DIAGNOSTICS("Diagnostics & OBD-II"),
     SCHEDULE("Schedule"),
     SPECS("Specs & Capabilities"),
@@ -86,6 +87,7 @@ object CapabilityResolver {
         if (capabilities.hasAnySecurityFeatures) sections += MenuSection.SECURITY
         if (capabilities.hasOpenpilotDevice) sections += MenuSection.OPENPILOT
         if (capabilities.hasSummon) sections += MenuSection.SUMMON
+        if (capabilities.hasObdDiagnostics) sections += MenuSection.OBD_DRIVE
         if (capabilities.hasAnyDiagnostics) sections += MenuSection.DIAGNOSTICS
         if (capabilities.hasAnyScheduleFeatures) sections += MenuSection.SCHEDULE
         sections += MenuSection.SPECS

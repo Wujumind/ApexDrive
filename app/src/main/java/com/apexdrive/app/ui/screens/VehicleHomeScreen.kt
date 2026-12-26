@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,6 +94,7 @@ fun VehicleHomeScreen(
                         vehicleCount = uiState.vehicles.size,
                         selectedIndex = uiState.selectedIndex,
                         onSelectIndex = viewModel::selectVehicle,
+                        onOpenObdDrive = { viewModel.openSection(MenuSection.OBD_DRIVE) },
                         onAddVehicle = { viewModel.openAddVehicle(true) }
                     )
                     VehicleHeroCanvas(
@@ -159,6 +162,7 @@ fun VehicleHomeScreen(
                         vehicleCount = uiState.vehicles.size,
                         selectedIndex = uiState.selectedIndex,
                         onSelectIndex = viewModel::selectVehicle,
+                        onOpenObdDrive = { viewModel.openSection(MenuSection.OBD_DRIVE) },
                         onAddVehicle = { viewModel.openAddVehicle(true) }
                     )
                 }
@@ -246,6 +250,7 @@ private fun HomeHeaderBlock(
     vehicleCount: Int,
     selectedIndex: Int,
     onSelectIndex: (Int) -> Unit,
+    onOpenObdDrive: () -> Unit,
     onAddVehicle: () -> Unit
 ) {
     Column(
@@ -279,6 +284,31 @@ private fun HomeHeaderBlock(
                     fontSize = 13.sp
                 )
             }
+
+            // One-tap Bluetooth OBD-II Tesla Live Drive Display button
+            val obdActive = vehicle.state.obdIsLiveStreaming || vehicle.state.obdIsDemoDrive
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (obdActive) ApexColors.AccentEmerald.copy(alpha = 0.18f) else ApexColors.SurfaceElevated)
+                    .border(
+                        0.8.dp,
+                        if (obdActive) ApexColors.AccentEmerald else ApexColors.Hairline,
+                        CircleShape
+                    )
+                    .clickable(onClick = onOpenObdDrive),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bluetooth,
+                    contentDescription = "Bluetooth OBD-II Live Drive Display",
+                    tint = if (obdActive) ApexColors.AccentEmerald else ApexColors.TextPrimary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             // Add Vehicle "+" button (Tesla top-right minimalist icon style)
             Box(
@@ -520,6 +550,19 @@ private fun resolveMenuMeta(vehicle: Vehicle, section: MenuSection, uiState: Gar
         MenuSection.SUMMON -> MenuMeta(
             icon = Icons.Rounded.Navigation,
             subtitle = "Move vehicle forward or reverse"
+        )
+        MenuSection.OBD_DRIVE -> MenuMeta(
+            icon = Icons.Rounded.Speed,
+            subtitle = when {
+                st.obdIsLiveStreaming -> "Live Bluetooth · ${st.obdSpeedMph} mph · ${st.obdRpm} RPM"
+                st.obdIsDemoDrive -> "Demo Drive · ${st.obdSpeedMph} mph · ${st.obdRpm} RPM"
+                else -> "Connect Bluetooth OBD-II scanner for Tesla driving HUD"
+            },
+            accentDot = when {
+                st.obdIsLiveStreaming -> ApexColors.AccentEmerald
+                st.obdIsDemoDrive -> ApexColors.AccentCyan
+                else -> null
+            }
         )
         MenuSection.DIAGNOSTICS -> {
             val alertCount = st.dtcCodes.size

@@ -318,11 +318,19 @@ data class VehicleState(
 
     // Live OBD-II Telemetry
     val obdConnected: Boolean = false,
+    val obdConnectedDeviceName: String = "",
+    val obdIsLiveStreaming: Boolean = false,
+    val obdIsDemoDrive: Boolean = false,
     val obdRpm: Int = 0,
     val obdSpeedMph: Int = 0,
+    val obdThrottlePercent: Int = 0,
+    val obdEngineLoadPercent: Int = 0,
+    val obdBoostPsi: Double = -9.5,
     val obdCoolantTempF: Int = 192,
+    val obdIntakeTempF: Int = 78,
     val obdBatteryVoltage: Double = 12.6,
     val obdAverageMpg: Double = 29.4,
+    val obdInstantMpg: Double? = null,
     val dtcCodes: List<DtcCode> = emptyList(),
 
     // Schedule

@@ -107,6 +107,17 @@ fun SectionDetailScreen(
         return
     }
 
+    if (section == MenuSection.OBD_DRIVE) {
+        TeslaObdDriveScreen(
+            vehicle = vehicle,
+            uiState = uiState,
+            viewModel = viewModel,
+            onRequestBluetoothScan = onRequestBluetoothScan,
+            onBack = onBack
+        )
+        return
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -157,6 +168,7 @@ fun SectionDetailScreen(
                 MenuSection.SECURITY -> SecurityDetail(vehicle, viewModel)
                 MenuSection.OPENPILOT -> Unit
                 MenuSection.SUMMON -> SummonDetail(viewModel)
+                MenuSection.OBD_DRIVE -> Unit
                 MenuSection.DIAGNOSTICS -> DiagnosticsDetail(vehicle, uiState, viewModel, onRequestBluetoothScan)
                 MenuSection.SCHEDULE -> ScheduleDetail(vehicle, viewModel)
                 MenuSection.SPECS -> SpecsAndCapabilitiesDetail(vehicle, uiState, viewModel)
@@ -897,6 +909,15 @@ private fun DiagnosticsDetail(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Scan ELM327", color = ApexColors.TextPrimary, fontSize = 12.sp)
                     }
+                }
+
+                Button(
+                    onClick = { viewModel.openSection(MenuSection.OBD_DRIVE) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ApexColors.AccentBlue, contentColor = Color.White),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Open Tesla-Style Live Drive Display", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 Row(

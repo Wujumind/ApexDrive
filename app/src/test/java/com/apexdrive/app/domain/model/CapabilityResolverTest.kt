@@ -57,6 +57,7 @@ class CapabilityResolverTest {
         assertEquals(
             listOf(
                 MenuSection.FUEL,
+                MenuSection.OBD_DRIVE,
                 MenuSection.DIAGNOSTICS,
                 MenuSection.SPECS,
                 MenuSection.COMPATIBILITY,

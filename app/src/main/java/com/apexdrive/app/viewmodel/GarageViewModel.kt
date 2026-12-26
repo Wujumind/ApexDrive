@@ -28,15 +28,19 @@ import com.apexdrive.app.domain.model.QuickAction
 import com.apexdrive.app.domain.model.Vehicle
 import com.apexdrive.app.domain.model.VehicleCapabilities
 import com.apexdrive.app.domain.model.VehicleState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 
 data class SoftwareUpdateUiState(
@@ -76,6 +80,9 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<GarageUiState> = _uiState.asStateFlow()
 
+    private var obdStreamJob: Job? = null
+    private var obdDemoDriveJob: Job? = null
+
     init {
         startLiveTelemetryLoop()
         checkForAppUpdates(silent = true)
@@ -113,8 +120,10 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
                             val step = if (st.cabinTempF < st.targetTempF) 1 else -1
                             st = st.copy(cabinTempF = st.cabinTempF + step)
                         }
-                        // Simulate OBD-II engine idling micro-variation
-                        if (v.capabilities.hasObdDiagnostics && (st.isEngineRunning || v.connectionType == ConnectionType.OBD2_BLUETOOTH)) {
+                        // Simulate OBD-II engine idling micro-variation when not live streaming or in demo drive
+                        if (v.capabilities.hasObdDiagnostics && !st.obdIsLiveStreaming && !st.obdIsDemoDrive &&
+                            (st.isEngineRunning || v.connectionType == ConnectionType.OBD2_BLUETOOTH)
+                        ) {
                             val idleRpm = 740 + Random.nextInt(-25, 35)
                             st = st.copy(obdRpm = idleRpm)
                         }
@@ -186,7 +195,7 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
             QuickAction.TRUNK -> toggleTrunk()
             QuickAction.HONK_FLASH -> triggerHornAndFlash()
             QuickAction.SENTRY -> toggleSentryMode()
-            QuickAction.OBD_SCAN -> openSection(MenuSection.DIAGNOSTICS)
+            QuickAction.OBD_SCAN -> openSection(MenuSection.OBD_DRIVE)
         }
     }
 
@@ -455,38 +464,170 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun connectObdDevice(device: PairedObdDevice) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isConnectingExternal = true) }
-            val result = obdClient.connectAndReadSnapshot(device.address)
-            _uiState.update { it.copy(isConnectingExternal = false) }
-            result.onSuccess { snap ->
+        obdDemoDriveJob?.cancel()
+        obdStreamJob?.cancel()
+        _uiState.update { it.copy(isConnectingExternal = true) }
+
+        var firstPacketReceived = false
+        obdStreamJob = viewModelScope.launch {
+            obdClient.streamLiveTelemetry(device.address)
+                .catch { err ->
+                    _uiState.update { it.copy(isConnectingExternal = false) }
+                    updateActiveVehicle { v ->
+                        v.copy(
+                            state = v.state.copy(
+                                obdIsLiveStreaming = false,
+                                statusSubtitle = "OBD-II Disconnected"
+                            )
+                        )
+                    }
+                    showBanner(err.message ?: "OBD-II Bluetooth connection lost")
+                }
+                .collect { snap ->
+                    if (!firstPacketReceived) {
+                        firstPacketReceived = true
+                        _uiState.update { it.copy(isConnectingExternal = false) }
+                        showBanner("Streaming live OBD-II from ${device.name}")
+                    }
+                    updateActiveVehicle { v ->
+                        val st = v.state
+                        val nextFuel = snap.fuelPercent ?: st.fuelPercent
+                        val nextSpeed = snap.speedMph ?: st.obdSpeedMph
+                        val nextRpm = snap.rpm ?: st.obdRpm
+                        v.copy(
+                            obdDeviceAddress = device.address,
+                            capabilities = v.capabilities.copy(hasObdDiagnostics = true),
+                            state = st.copy(
+                                obdConnected = true,
+                                obdConnectedDeviceName = device.name,
+                                obdIsLiveStreaming = true,
+                                obdIsDemoDrive = false,
+                                obdRpm = nextRpm,
+                                obdSpeedMph = nextSpeed,
+                                obdThrottlePercent = snap.throttlePercent ?: st.obdThrottlePercent,
+                                obdEngineLoadPercent = snap.engineLoadPercent ?: st.obdEngineLoadPercent,
+                                obdBoostPsi = snap.boostPsi ?: st.obdBoostPsi,
+                                obdCoolantTempF = snap.coolantTempF ?: st.obdCoolantTempF,
+                                obdIntakeTempF = snap.intakeTempF ?: st.obdIntakeTempF,
+                                fuelPercent = nextFuel,
+                                fuelRangeMiles = (nextFuel * 3.8).roundToInt(),
+                                obdBatteryVoltage = snap.batteryVoltage ?: st.obdBatteryVoltage,
+                                obdInstantMpg = snap.instantMpg ?: st.obdInstantMpg,
+                                dtcCodes = snap.dtcCodes ?: st.dtcCodes,
+                                statusSubtitle = if (nextSpeed > 0) "Driving · $nextSpeed mph" else "OBD-II Live · ${device.name}",
+                                lastUpdatedLabel = "Live"
+                            )
+                        )
+                    }
+                }
+        }
+    }
+
+    fun disconnectObdStream() {
+        obdStreamJob?.cancel()
+        obdStreamJob = null
+        obdClient.disconnect()
+        updateActiveVehicle { v ->
+            v.copy(
+                state = v.state.copy(
+                    obdIsLiveStreaming = false,
+                    obdSpeedMph = 0,
+                    obdThrottlePercent = 0,
+                    obdInstantMpg = null,
+                    statusSubtitle = "OBD-II Disconnected"
+                )
+            )
+        }
+        showBanner("Bluetooth OBD-II scanner disconnected")
+    }
+
+    /**
+     * Smooth simulated live drive so users can preview the Tesla-style OBD-II display
+     * before plugging an ELM327 scanner into their car.
+     */
+    fun toggleObdDemoDrive() {
+        val active = _uiState.value.activeVehicle ?: return
+        if (active.state.obdIsDemoDrive) {
+            obdDemoDriveJob?.cancel()
+            obdDemoDriveJob = null
+            updateActiveVehicle { v ->
+                v.copy(
+                    state = v.state.copy(
+                        obdIsDemoDrive = false,
+                        obdSpeedMph = 0,
+                        obdRpm = 760,
+                        obdThrottlePercent = 0,
+                        obdEngineLoadPercent = 18,
+                        obdBoostPsi = -10.2,
+                        obdInstantMpg = null,
+                        statusSubtitle = "Parked"
+                    )
+                )
+            }
+            showBanner("Demo drive stopped")
+            return
+        }
+
+        obdStreamJob?.cancel()
+        obdClient.disconnect()
+        showBanner("Live OBD-II Demo Drive started")
+
+        obdDemoDriveJob = viewModelScope.launch {
+            var phase = 0.0
+            while (true) {
+                phase += 0.09
+                val wave = (sin(phase) + 1.0) / 2.0 // 0.0 .. 1.0
+                val speed = (8 + wave * 64).roundToInt() // 8..72 mph
+                val gearRatio = when {
+                    speed < 20 -> 135
+                    speed < 38 -> 88
+                    speed < 55 -> 62
+                    else -> 46
+                }
+                val rpm = (950 + speed * gearRatio + Random.nextInt(-60, 60)).coerceIn(850, 6400)
+                val throttle = (14 + wave * 58).roundToInt().coerceIn(8, 92)
+                val load = (24 + wave * 62).roundToInt().coerceIn(18, 96)
+                val boost = ((-8.5 + wave * 17.5) * 10.0).roundToInt() / 10.0
+                val instantMpg = ((38.0 - wave * 16.0) * 10.0).roundToInt() / 10.0
+
                 updateActiveVehicle { v ->
                     v.copy(
-                        obdDeviceAddress = device.address,
+                        capabilities = v.capabilities.copy(hasObdDiagnostics = true),
                         state = v.state.copy(
                             obdConnected = true,
-                            obdRpm = snap.rpm ?: v.state.obdRpm,
-                            obdSpeedMph = snap.speedMph ?: v.state.obdSpeedMph,
-                            obdCoolantTempF = snap.coolantTempF ?: v.state.obdCoolantTempF,
-                            fuelPercent = snap.fuelPercent ?: v.state.fuelPercent,
-                            obdBatteryVoltage = snap.batteryVoltage ?: v.state.obdBatteryVoltage,
-                            dtcCodes = snap.dtcCodes,
-                            statusSubtitle = "OBD-II Live · ${device.name}",
-                            lastUpdatedLabel = "Just now"
+                            obdIsLiveStreaming = false,
+                            obdIsDemoDrive = true,
+                            obdSpeedMph = speed,
+                            obdRpm = rpm,
+                            obdThrottlePercent = throttle,
+                            obdEngineLoadPercent = load,
+                            obdBoostPsi = boost,
+                            obdCoolantTempF = 194,
+                            obdIntakeTempF = 82,
+                            obdBatteryVoltage = 14.2,
+                            obdInstantMpg = instantMpg,
+                            statusSubtitle = "Demo Drive · $speed mph",
+                            lastUpdatedLabel = "Live"
                         )
                     )
                 }
-                showBanner("OBD-II synced with ${device.name}")
-            }.onFailure { err ->
-                showBanner(err.message ?: "OBD-II connection failed")
+                delay(220L)
             }
         }
     }
 
-    fun clearSimulatedDtcCodes() {
-        updateActiveVehicle { it.copy(state = it.state.copy(dtcCodes = emptyList())) }
-        showBanner("Diagnostic trouble codes cleared")
+    fun clearDtcCodes() {
+        viewModelScope.launch {
+            val active = _uiState.value.activeVehicle ?: return@launch
+            if (active.state.obdIsLiveStreaming) {
+                obdClient.clearDtcCodes()
+            }
+            updateActiveVehicle { it.copy(state = it.state.copy(dtcCodes = emptyList())) }
+            showBanner("Diagnostic trouble codes cleared")
+        }
     }
+
+    fun clearSimulatedDtcCodes() = clearDtcCodes()
 
     // Smartcar live import
     fun importSmartcarVehicle(accessToken: String) {
@@ -904,6 +1045,8 @@ class GarageViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     override fun onCleared() {
+        obdStreamJob?.cancel()
+        obdDemoDriveJob?.cancel()
         obdClient.disconnect()
         super.onCleared()
     }
